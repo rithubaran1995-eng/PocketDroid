@@ -1,0 +1,61 @@
+package com.example.pocketdroid
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.core.content.edit
+
+class AppPreferences(context: Context) {
+
+    private val prefs: SharedPreferences = context.applicationContext.getSharedPreferences(
+        PREFS_NAME,
+        Context.MODE_PRIVATE
+    )
+
+    var startOnBoot: Boolean
+        get() = prefs.getBoolean(KEY_START_ON_BOOT, false)
+        set(value) = prefs.edit { putBoolean(KEY_START_ON_BOOT, value) }
+
+    var onlyWhileCharging: Boolean
+        get() = prefs.getBoolean(KEY_ONLY_WHILE_CHARGING, false)
+        set(value) = prefs.edit { putBoolean(KEY_ONLY_WHILE_CHARGING, value) }
+
+    var nodeMaxOldSpaceMb: Int
+        get() = prefs.getInt(KEY_NODE_MAX_OLD_SPACE_MB, DEFAULT_NODE_MAX_OLD_SPACE_MB)
+        set(value) = prefs.edit { putInt(KEY_NODE_MAX_OLD_SPACE_MB, value) }
+
+    var allowLanAccess: Boolean
+        get() = prefs.getBoolean(KEY_ALLOW_LAN_ACCESS, true)
+        set(value) = prefs.edit { putBoolean(KEY_ALLOW_LAN_ACCESS, value) }
+
+    var webhookBaseUrl: String
+        get() = prefs.getString(KEY_WEBHOOK_BASE_URL, "") ?: ""
+        set(value) = prefs.edit { putString(KEY_WEBHOOK_BASE_URL, value.trim()) }
+
+    var alpineVersion: String?
+        get() = prefs.getString(KEY_ALPINE_VERSION, null)
+        set(value) = prefs.edit {
+            if (value == null) remove(KEY_ALPINE_VERSION) else putString(KEY_ALPINE_VERSION, value)
+        }
+
+    fun isModuleEnabled(moduleId: String, default: Boolean = true): Boolean {
+        return prefs.getBoolean(moduleEnabledKey(moduleId), default)
+    }
+
+    fun setModuleEnabled(moduleId: String, enabled: Boolean) {
+        prefs.edit { putBoolean(moduleEnabledKey(moduleId), enabled) }
+    }
+
+    private fun moduleEnabledKey(moduleId: String): String = "$KEY_MODULE_ENABLED_PREFIX$moduleId"
+
+    companion object {
+        private const val PREFS_NAME = "pocketdroid_prefs"
+        private const val KEY_START_ON_BOOT = "start_on_boot"
+        private const val KEY_ONLY_WHILE_CHARGING = "only_while_charging"
+        private const val KEY_NODE_MAX_OLD_SPACE_MB = "node_max_old_space_mb"
+        private const val KEY_ALLOW_LAN_ACCESS = "allow_lan_access"
+        private const val KEY_WEBHOOK_BASE_URL = "webhook_base_url"
+        private const val KEY_ALPINE_VERSION = "alpine_version"
+        private const val KEY_MODULE_ENABLED_PREFIX = "module_enabled_"
+        private const val DEFAULT_NODE_MAX_OLD_SPACE_MB = 1024
+    }
+}

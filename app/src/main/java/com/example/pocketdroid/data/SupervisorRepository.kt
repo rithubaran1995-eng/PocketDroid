@@ -1,0 +1,63 @@
+package com.example.pocketdroid.data
+
+import android.content.Context
+import android.content.Intent
+import android.os.PowerManager
+import androidx.core.content.ContextCompat
+import com.example.pocketdroid.SupervisorService
+import kotlinx.coroutines.flow.StateFlow
+
+class SupervisorRepository(
+    context: Context,
+) {
+    private val appContext = context.applicationContext
+
+    val isRunning: StateFlow<Boolean> = SupervisorService.isRunning
+
+    fun startSupervisor() {
+        val intent = Intent(appContext, SupervisorService::class.java)
+        ContextCompat.startForegroundService(appContext, intent)
+    }
+
+    fun stopSupervisor() {
+        appContext.stopService(Intent(appContext, SupervisorService::class.java))
+    }
+
+    fun reloadConfig() {
+        if (!SupervisorService.isRunning.value) return
+        val intent = Intent(appContext, SupervisorService::class.java).apply {
+            action = SupervisorService.ACTION_RELOAD_CONFIG
+        }
+        appContext.startService(intent)
+    }
+
+    fun startModule(moduleId: String) {
+        val intent = Intent(appContext, SupervisorService::class.java).apply {
+            action = SupervisorService.ACTION_START_MODULE
+            putExtra(SupervisorService.EXTRA_MODULE_ID, moduleId)
+        }
+        ContextCompat.startForegroundService(appContext, intent)
+    }
+
+    fun restartModule(moduleId: String) {
+        val intent = Intent(appContext, SupervisorService::class.java).apply {
+            action = SupervisorService.ACTION_RESTART_MODULE
+            putExtra(SupervisorService.EXTRA_MODULE_ID, moduleId)
+        }
+        ContextCompat.startForegroundService(appContext, intent)
+    }
+
+    fun stopModule(moduleId: String) {
+        if (!SupervisorService.isRunning.value) return
+        val intent = Intent(appContext, SupervisorService::class.java).apply {
+            action = SupervisorService.ACTION_STOP_MODULE
+            putExtra(SupervisorService.EXTRA_MODULE_ID, moduleId)
+        }
+        appContext.startService(intent)
+    }
+
+    fun isIgnoringBatteryOptimizations(): Boolean {
+        val powerManager = appContext.getSystemService(PowerManager::class.java)
+        return powerManager.isIgnoringBatteryOptimizations(appContext.packageName)
+    }
+}

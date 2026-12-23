@@ -1,0 +1,20 @@
+Pocket Droid runs a sandboxed Alpine Linux environment on Android using PRoot (no root required) and hosts modular self-hosted services 24/7 from a Material 3 GUI.
+
+Key features:
+- Sandboxed Alpine Linux 3.23.8 (aarch64) runtime with SHA-256 verification and preflight checks.
+- Built-in n8n 2.50.16 module on port 5678 with HTTP /healthz monitoring, crash-loop protection, and clean process-tree shutdown.
+- Foreground SupervisorService with wake lock, Wi-Fi lock, charging-only mode, and start-on-boot support.
+- Dashboard monitoring cards for RAM, app CPU, storage, Wi-Fi/app network rates, and battery level/temperature.
+- Connect on local network card with interface ranking (Hotspot, Wi-Fi, USB/Ethernet), QR code, copy/share links, and optional LAN access toggle (N8N_LISTEN_ADDRESS) plus optional webhook base URL setting.
+- Built-in Alpine CLI shell with Running/Ready status tracking, command history, and copy/clear actions.
+- Live log viewer backed by rotating on-device log files.
+
+Requirements:
+- Android 10 (API 29) or newer.
+- 64-bit ARM (arm64-v8a) device only.
+
+Privacy & licensing notes:
+- No analytics, ads, or trackers.
+- Cleartext HTTP is allowed only for loopback (127.0.0.1 / localhost) health checks.
+- Alpine Linux, Node.js, and n8n are downloaded only when you explicitly tap Setup Alpine or Install.
+- Pocket Droid is licensed under GPL-3.0-or-later. n8n itself is source-available under the Sustainable Use License (not OSI-approved FOSS); review n8n's license before commercial resale.

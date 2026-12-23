@@ -1,0 +1,277 @@
+package com.example.pocketdroid.ui.viewmodel
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.pocketdroid.ModuleStatus
+import com.example.pocketdroid.N8nModule
+import com.example.pocketdroid.data.BatteryStats
+import com.example.pocketdroid.data.LocalNetworkAddress
+import com.example.pocketdroid.data.LocalNetworkAddressMonitor
+import com.example.pocketdroid.data.ModuleInfo
+import com.example.pocketdroid.data.ModulesRepository
+import com.example.pocketdroid.data.NetworkStats
+import com.example.pocketdroid.data.RamStats
+import com.example.pocketdroid.data.RuntimeRepository
+import com.example.pocketdroid.data.SettingsRepository
+import com.example.pocketdroid.data.StorageStats
+import com.example.pocketdroid.data.SupervisorRepository
+import com.example.pocketdroid.data.SystemMonitor
+import com.example.pocketdroid.runtime.AlpineInstaller
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class DashboardUiState(
+    val isLoading: Boolean = true,
+    val nativeBinariesReady: Boolean = false,
+    val nativeSummary: String = "",
+    val alpineState: AlpineInstaller.InstallState = AlpineInstaller.InstallState.Idle,
+    val isRunningSmokeTest: Boolean = false,
+    val supervisorRunning: Boolean = false,
+    val batteryOptExempt: Boolean = false,
+    val modules: List<ModuleInfo> = emptyList(),
+    val ramStats: RamStats? = null,
+    val appCpuPercent: Double? = null,
+    val networkStats: NetworkStats? = null,
+    val storageStats: StorageStats? = null,
+    val batteryStats: BatteryStats? = null,
+    val localAddresses: List<LocalNetworkAddress> = emptyList(),
+    val allowLanAccess: Boolean = true,
+    val errorMessage: String? = null,
+    val userMessage: String? = null,
+    val openUrlEvent: String? = null,
+    val copyLinkEvent: String? = null,
+    val shareLinkEvent: String? = null,
+    val requestBatterySettingsEvent: Boolean = false,
+) {
+    val isN8nRunning: Boolean
+        get() = modules.any { it.id == N8nModule.MODULE_ID && it.status == ModuleStatus.RUNNING }
+
+    val n8nPort: Int
+        get() = modules.firstOrNull { it.id == N8nModule.MODULE_ID }?.port ?: N8nModule.DEFAULT_PORT
+
+    val canOpenN8n: Boolean
+        get() = modules.any { it.id == N8nModule.MODULE_ID && it.canOpen }
+
+    val canRestartN8n: Boolean
+        get() = modules.any { it.id == N8nModule.MODULE_ID && it.isInstalled }
+
+    val runningModuleCount: Int
+        get() = modules.count { it.status == ModuleStatus.RUNNING }
+
+    val isAlpineBusy: Boolean
+        get() = alpineState is AlpineInstaller.InstallState.Downloading ||
+            alpineState is AlpineInstaller.InstallState.Verifying ||
+            alpineState is AlpineInstaller.InstallState.Extracting ||
+            alpineState is AlpineInstaller.InstallState.Configuring
+}
+
+class DashboardViewModel(
+    private val runtimeRepository: RuntimeRepository,
+    private val supervisorRepository: SupervisorRepository,
+    private val modulesRepository: ModulesRepository,
+    private val systemMonitor: SystemMonitor,
+    private val localNetworkAddressMonitor: LocalNetworkAddressMonitor,
+    private val settingsRepository: SettingsRepository,
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(DashboardUiState())
+    val uiState: StateFlow<DashboardUiState> = _uiState.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            runtimeRepository.alpineState.collect { alpineState ->
+                _uiState.update { it.copy(alpineState = alpineState) }
+            }
+        }
+        viewModelScope.launch {
+            supervisorRepository.isRunning.collect { running ->
+                _uiState.update { it.copy(supervisorRunning = running) }
+                modulesRepository.refreshModules()
+            }
+        }
+        viewModelScope.launch {
+            modulesRepository.modules.collect { modules ->
+                _uiState.update { it.copy(modules = modules) }
+            }
+        }
+        viewModelScope.launch {
+            settingsRepository.settings.collect { settings ->
+                _uiState.update { it.copy(allowLanAccess = settings.allowLanAccess) }
+            }
+        }
+        refreshAll()
+    }
+
+    fun refreshAll() {
+        viewModelScope.launch {
+            try {
+                val nativeCheck = runtimeRepository.checkNativeBinaries()
+                val modules = modulesRepository.refreshModules()
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        nativeBinariesReady = nativeCheck.allReady,
+                        nativeSummary = nativeCheck.summary,
+                        batteryOptExempt = supervisorRepository.isIgnoringBatteryOptimizations(),
+                        modules = modules,
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = e.message ?: "Failed to load runtime status",
+                    )
+                }
+            }
+        }
+    }
+
+    suspend fun sampleFastMetrics() {
+        val snapshot = systemMonitor.sampleFastMetrics()
+        _uiState.update {
+            it.copy(
+                ramStats = snapshot.ram,
+                appCpuPercent = snapshot.appCpuPercent,
+                networkStats = snapshot.network,
+            )
+        }
+    }
+
+    suspend fun sampleSlowMetrics() {
+        val snapshot = systemMonitor.sampleSlowMetrics()
+        _uiState.update {
+            it.copy(
+                storageStats = snapshot.storage,
+                batteryStats = snapshot.battery,
+            )
+        }
+    }
+
+    suspend fun refreshStatusTick() {
+        modulesRepository.refreshModules()
+        _uiState.update {
+            it.copy(batteryOptExempt = supervisorRepository.isIgnoringBatteryOptimizations())
+        }
+    }
+
+    suspend fun refreshLocalAddresses() {
+        val addresses = localNetworkAddressMonitor.readAddresses()
+        _uiState.update { it.copy(localAddresses = addresses) }
+    }
+
+    suspend fun observeLocalAddresses() {
+        localNetworkAddressMonitor.observeChanges().collect { addresses ->
+            _uiState.update { it.copy(localAddresses = addresses) }
+        }
+    }
+
+    fun onSetupAlpine() {
+        viewModelScope.launch {
+            val result = runtimeRepository.installAlpine()
+            result.onSuccess { version ->
+                _uiState.update { it.copy(userMessage = "Alpine $version is ready") }
+            }.onFailure { err ->
+                _uiState.update { it.copy(errorMessage = err.message ?: "Alpine setup failed") }
+            }
+            refreshAll()
+        }
+    }
+
+    fun onRunSmokeTest() {
+        if (_uiState.value.isRunningSmokeTest) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRunningSmokeTest = true, errorMessage = null) }
+            val result = runtimeRepository.runSmokeTest()
+            _uiState.update { state ->
+                result.fold(
+                    onSuccess = { exitCode ->
+                        if (exitCode == 0) {
+                            state.copy(
+                                isRunningSmokeTest = false,
+                                userMessage = "Alpine smoke test passed (exit 0)",
+                            )
+                        } else {
+                            state.copy(
+                                isRunningSmokeTest = false,
+                                errorMessage = "Alpine smoke test exited with code $exitCode",
+                            )
+                        }
+                    },
+                    onFailure = { err ->
+                        state.copy(
+                            isRunningSmokeTest = false,
+                            errorMessage = err.message ?: "Alpine smoke test failed",
+                        )
+                    },
+                )
+            }
+        }
+    }
+
+    fun onStartServer() {
+        supervisorRepository.startSupervisor()
+    }
+
+    fun onStopServer() {
+        supervisorRepository.stopSupervisor()
+    }
+
+    fun onRestartN8n() {
+        supervisorRepository.restartModule(N8nModule.MODULE_ID)
+        _uiState.update { it.copy(userMessage = "Restarting n8n (failure counter reset)") }
+    }
+
+    fun onOpenN8n() {
+        _uiState.update { it.copy(openUrlEvent = N8N_LOCAL_URL) }
+    }
+
+    fun onCopyLocalLink(url: String) {
+        _uiState.update { it.copy(copyLinkEvent = url) }
+    }
+
+    fun onCopyLinkConsumed() {
+        _uiState.update { it.copy(copyLinkEvent = null) }
+    }
+
+    fun onShareLocalLink(url: String) {
+        _uiState.update { it.copy(shareLinkEvent = url) }
+    }
+
+    fun onShareLinkConsumed() {
+        _uiState.update { it.copy(shareLinkEvent = null) }
+    }
+
+    fun onRequestBatterySettings() {
+        _uiState.update { it.copy(requestBatterySettingsEvent = true) }
+    }
+
+    fun onToggleModule(moduleId: String, enabled: Boolean) {
+        viewModelScope.launch {
+            modulesRepository.setModuleEnabled(moduleId, enabled)
+        }
+    }
+
+    fun onMessageConsumed() {
+        _uiState.update { it.copy(userMessage = null) }
+    }
+
+    fun onErrorDismissed() {
+        _uiState.update { it.copy(errorMessage = null) }
+    }
+
+    fun onOpenUrlConsumed() {
+        _uiState.update { it.copy(openUrlEvent = null) }
+    }
+
+    fun onBatterySettingsConsumed() {
+        _uiState.update { it.copy(requestBatterySettingsEvent = false) }
+    }
+
+    companion object {
+        const val N8N_LOCAL_URL = "http://127.0.0.1:${N8nModule.DEFAULT_PORT}"
+    }
+}

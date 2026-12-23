@@ -1,0 +1,559 @@
+package com.example.pocketdroid
+
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ServiceInfo
+import android.net.wifi.WifiManager
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.IBinder
+import android.os.PowerManager
+import android.os.SystemClock
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.util.concurrent.ConcurrentHashMap
+
+class SupervisorService : Service() {
+
+    private data class ModuleWatchState(
+        var attempts: Int = 0,
+        var nextRestartAtMs: Long = 0L,
+        var startRequestedAtMs: Long = 0L,
+        var waitingForRestart: Boolean = false,
+        var healthyOnce: Boolean = false,
+        var unhealthySinceMs: Long = 0L,
+        var crashLoopFailed: Boolean = false,
+    )
+
+    private lateinit var preferences: AppPreferences
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
+    private var watchdogThread: HandlerThread? = null
+    private var watchdogHandler: Handler? = null
+    private var isStarted: Boolean = false
+    private val watchStates = mutableMapOf<String, ModuleWatchState>()
+    private val startedModuleIds = ConcurrentHashMap.newKeySet<String>()
+
+    private val powerReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (!isStarted || !preferences.onlyWhileCharging) return
+            when (intent.action) {
+                Intent.ACTION_POWER_CONNECTED -> {
+                    logInfo("Power connected; starting enabled modules")
+                    watchdogHandler?.post {
+                        watchStates.values.forEach { state ->
+                            if (!state.crashLoopFailed) {
+                                state.attempts = 0
+                                state.nextRestartAtMs = 0L
+                                state.waitingForRestart = false
+                            }
+                        }
+                        startEnabledModules()
+                    }
+                }
+                Intent.ACTION_POWER_DISCONNECTED -> {
+                    logInfo("Power disconnected; pausing modules (charging-only mode)")
+                    watchdogHandler?.post {
+                        stopStartedModules()
+                    }
+                }
+            }
+        }
+    }
+
+    private val checkRunnable = object : Runnable {
+        override fun run() {
+            reconcileModules()
+            watchdogHandler?.postDelayed(this, CHECK_INTERVAL_MS)
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        preferences = AppPreferences(this)
+        ModuleRegistry.init(this)
+        createNotificationChannels()
+
+        val powerManager = getSystemService(POWER_SERVICE) as PowerManager
+        wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKE_LOCK_TAG).apply {
+            setReferenceCounted(false)
+        }
+
+        val wifiManager = applicationContext.getSystemService(WIFI_SERVICE) as WifiManager
+        wifiLock = wifiManager.createWifiLock(
+            WifiManager.WIFI_MODE_FULL_LOW_LATENCY,
+            WIFI_LOCK_TAG
+        ).apply {
+            setReferenceCounted(false)
+        }
+
+        val thread = HandlerThread("SupervisorWatchdog").also { it.start() }
+        watchdogThread = thread
+        watchdogHandler = Handler(thread.looper)
+
+        val powerFilter = IntentFilter().apply {
+            addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_POWER_DISCONNECTED)
+        }
+        registerReceiver(powerReceiver, powerFilter)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        startForegroundWithType()
+
+        if (!isStarted) {
+            isStarted = true
+            _isRunning.value = true
+            acquireLocks()
+            watchdogHandler?.post {
+                val action = intent?.action
+                if (action == ACTION_RESTART_MODULE || action == ACTION_START_MODULE) {
+                    handleAction(intent)
+                } else if (canRunModules()) {
+                    startEnabledModules()
+                } else {
+                    logInfo("Supervisor waiting for charger (onlyWhileCharging is enabled)")
+                }
+                watchdogHandler?.postDelayed(checkRunnable, CHECK_INTERVAL_MS)
+            }
+            logInfo("SupervisorService started")
+        } else {
+            handleAction(intent)
+        }
+
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        logInfo("SupervisorService stopping")
+        isStarted = false
+        _isRunning.value = false
+
+        runCatching { unregisterReceiver(powerReceiver) }
+
+        watchdogHandler?.removeCallbacks(checkRunnable)
+        watchdogThread?.quitSafely()
+        watchdogHandler = null
+        watchdogThread = null
+
+        stopStartedModules()
+        releaseLocks()
+        watchStates.clear()
+
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun handleAction(intent: Intent?) {
+        when (intent?.action) {
+            ACTION_RELOAD_CONFIG -> {
+                logInfo("Reloading supervisor config")
+                watchdogHandler?.post { reconcileModules() }
+            }
+            ACTION_START_MODULE -> {
+                val moduleId = intent.getStringExtra(EXTRA_MODULE_ID) ?: return
+                watchdogHandler?.post {
+                    val module = ModuleRegistry.findById(moduleId) ?: return@post
+                    manualRestartOrStart(module, forceStopFirst = false)
+                }
+            }
+            ACTION_RESTART_MODULE -> {
+                val moduleId = intent.getStringExtra(EXTRA_MODULE_ID) ?: return
+                watchdogHandler?.post {
+                    val module = ModuleRegistry.findById(moduleId) ?: return@post
+                    manualRestartOrStart(module, forceStopFirst = true)
+                }
+            }
+            ACTION_STOP_MODULE -> {
+                val moduleId = intent.getStringExtra(EXTRA_MODULE_ID) ?: return
+                watchdogHandler?.post {
+                    val module = ModuleRegistry.findById(moduleId) ?: return@post
+                    stopSingleModule(module)
+                }
+            }
+            else -> logDebug("SupervisorService already running")
+        }
+    }
+
+    private fun manualRestartOrStart(module: Module, forceStopFirst: Boolean) {
+        logInfo("Manual ${if (forceStopFirst) "restart" else "start"} requested for module ${module.id}; resetting failure counter")
+        if (forceStopFirst) {
+            runCatching { module.stop() }
+        }
+        module.clearFailed()
+        watchStates[module.id] = ModuleWatchState()
+        dismissCrashLoopNotification(module.id)
+        startSingleModule(module)
+    }
+
+    private fun canRunModules(): Boolean {
+        return !preferences.onlyWhileCharging || BootReceiver.isDeviceCharging(this)
+    }
+
+    private fun startEnabledModules() {
+        for (module in ModuleRegistry.getEnabledModules()) {
+            val state = watchStates[module.id]
+            if (state?.crashLoopFailed == true) continue
+            startSingleModule(module)
+        }
+    }
+
+    private fun startSingleModule(module: Module) {
+        if (!module.isInstalled()) {
+            logWarn("Skipping module ${module.id}: not installed")
+            return
+        }
+        val now = SystemClock.elapsedRealtime()
+        val state = watchStates.getOrPut(module.id) { ModuleWatchState() }
+        try {
+            logInfo("Starting module ${module.id}")
+            module.clearFailed()
+            module.start()
+            if (module.isFailureFatal()) {
+                state.crashLoopFailed = true
+                state.waitingForRestart = false
+                state.healthyOnce = false
+                state.unhealthySinceMs = 0L
+                startedModuleIds.remove(module.id)
+                val msg = "Module ${module.displayName} failed to start (fatal error); auto-restart stopped."
+                logError(msg)
+                postCrashLoopNotification(module, msg)
+                return
+            }
+            startedModuleIds.add(module.id)
+            state.startRequestedAtMs = now
+            state.waitingForRestart = false
+            state.healthyOnce = false
+            state.unhealthySinceMs = 0L
+        } catch (e: Exception) {
+            logError("Failed to start module ${module.id}: ${e.message}", e)
+            recordFailure(module, state, now, "start threw ${e.message ?: e::class.java.simpleName}")
+        }
+    }
+
+    private fun stopSingleModule(module: Module) {
+        try {
+            logInfo("Stopping module ${module.id}")
+            module.stop()
+        } catch (e: Exception) {
+            logError("Failed to stop module ${module.id}: ${e.message}", e)
+        } finally {
+            if (!module.isRunning()) {
+                startedModuleIds.remove(module.id)
+            }
+            watchStates.remove(module.id)
+        }
+    }
+
+    private fun stopStartedModules() {
+        val idsToStop = startedModuleIds.toList()
+        for (moduleId in idsToStop) {
+            val module = ModuleRegistry.findById(moduleId)
+            if (module != null) {
+                stopSingleModule(module)
+            } else {
+                startedModuleIds.remove(moduleId)
+                watchStates.remove(moduleId)
+            }
+        }
+    }
+
+    private fun reconcileModules() {
+        if (!canRunModules()) {
+            if (startedModuleIds.isNotEmpty()) {
+                logInfo("Not charging; stopping active modules")
+                stopStartedModules()
+            }
+            return
+        }
+
+        // Stop any previously started modules that are now disabled.
+        val enabledIds = ModuleRegistry.getEnabledModules().map { it.id }.toSet()
+        for (startedId in startedModuleIds.toList()) {
+            if (startedId !in enabledIds) {
+                ModuleRegistry.findById(startedId)?.let { stopSingleModule(it) }
+            }
+        }
+
+        val now = SystemClock.elapsedRealtime()
+        for (module in ModuleRegistry.getEnabledModules()) {
+            if (!module.isInstalled()) continue
+
+            val state = watchStates.getOrPut(module.id) { ModuleWatchState(startRequestedAtMs = now) }
+            if (state.crashLoopFailed || module.isFailureFatal()) continue
+
+            val running = try {
+                module.isRunning()
+            } catch (e: Exception) {
+                logError("Error checking process status of module ${module.id}: ${e.message}", e)
+                false
+            }
+
+            if (running) {
+                startedModuleIds.add(module.id)
+                state.waitingForRestart = false
+                val healthy = try {
+                    module.isHealthy()
+                } catch (e: Exception) {
+                    logError("Error checking health of module ${module.id}: ${e.message}", e)
+                    false
+                }
+
+                if (healthy) {
+                    if (!state.healthyOnce) {
+                        logInfo("Module ${module.id} passed HTTP health check and is now Running")
+                    }
+                    state.healthyOnce = true
+                    state.unhealthySinceMs = 0L
+                    state.attempts = 0
+                    state.nextRestartAtMs = 0L
+                    module.clearFailed()
+                } else {
+                    val referenceStartMs = if (state.healthyOnce) {
+                        if (state.unhealthySinceMs == 0L) state.unhealthySinceMs = now
+                        state.unhealthySinceMs
+                    } else {
+                        if (state.startRequestedAtMs == 0L) state.startRequestedAtMs = now
+                        state.startRequestedAtMs
+                    }
+                    val elapsedMs = now - referenceStartMs
+                    if (!isStartupGraceExpired(referenceStartMs, now, module.startupGraceMs)) {
+                        logDebug(
+                            "Module ${module.id} is starting/warming up (${elapsedMs / 1000}s / ${module.startupGraceMs / 1000}s grace)"
+                        )
+                    } else {
+                        logWarn(
+                            "Module ${module.id} failed health check past ${module.startupGraceMs / 1000}s grace; stopping for restart"
+                        )
+                        runCatching { module.stop() }
+                        recordFailure(module, state, now, "health check timed out after ${module.startupGraceMs / 1000}s")
+                    }
+                }
+                continue
+            }
+
+            // Process is not alive.
+            if (!state.waitingForRestart) {
+                recordFailure(module, state, now, "process exited unexpectedly")
+                if (state.crashLoopFailed) continue
+            }
+
+            if (now < state.nextRestartAtMs) {
+                val remainingMs = state.nextRestartAtMs - now
+                logDebug("Module ${module.id} waiting ${remainingMs}ms before restart (failure ${state.attempts}/$MAX_CONSECUTIVE_FAILURES)")
+                continue
+            }
+
+            logWarn("Restarting module ${module.id} (after failure ${state.attempts}/$MAX_CONSECUTIVE_FAILURES)")
+            startSingleModule(module)
+        }
+    }
+
+    private fun recordFailure(
+        module: Module,
+        state: ModuleWatchState,
+        nowMs: Long,
+        reason: String,
+    ) {
+        state.attempts += 1
+        state.healthyOnce = false
+        state.unhealthySinceMs = 0L
+
+        if (shouldTripCrashLoop(state.attempts)) {
+            state.crashLoopFailed = true
+            state.waitingForRestart = false
+            val msg = "Module ${module.displayName} failed $MAX_CONSECUTIVE_FAILURES times in a row ($reason). Auto-restart stopped — restart manually from Modules."
+            module.markFailed(msg)
+            logError(msg)
+            postCrashLoopNotification(module, msg)
+        } else {
+            val delayMs = computeBackoffMs(state.attempts - 1)
+            state.waitingForRestart = true
+            state.nextRestartAtMs = nowMs + delayMs
+            logWarn("Module ${module.id} start failure ${state.attempts}/$MAX_CONSECUTIVE_FAILURES ($reason); next retry in ${delayMs / 1000}s")
+        }
+    }
+
+    @SuppressLint("WakelockTimeout")
+    private fun acquireLocks() {
+        wakeLock?.let { lock ->
+            if (!lock.isHeld) {
+                // Intentionally held without timeout for continuous 24/7 server supervision.
+                lock.acquire()
+                logDebug("Partial wake lock acquired")
+            }
+        }
+        wifiLock?.let { lock ->
+            if (!lock.isHeld) {
+                lock.acquire()
+                logDebug("Wi-Fi lock acquired")
+            }
+        }
+    }
+
+    private fun releaseLocks() {
+        wakeLock?.let { lock ->
+            if (lock.isHeld) {
+                lock.release()
+                logDebug("Partial wake lock released")
+            }
+        }
+        wifiLock?.let { lock ->
+            if (lock.isHeld) {
+                lock.release()
+                logDebug("Wi-Fi lock released")
+            }
+        }
+    }
+
+    private fun startForegroundWithType() {
+        val notification = buildNotification()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun createNotificationChannels() {
+        val manager = getSystemService(NotificationManager::class.java)
+        val serviceChannel = NotificationChannel(
+            CHANNEL_ID,
+            getString(R.string.supervisor_channel_name),
+            NotificationManager.IMPORTANCE_LOW
+        )
+        val alertChannel = NotificationChannel(
+            ALERT_CHANNEL_ID,
+            "PocketDroid Alerts",
+            NotificationManager.IMPORTANCE_DEFAULT
+        )
+        manager.createNotificationChannel(serviceChannel)
+        manager.createNotificationChannel(alertChannel)
+    }
+
+    private fun postCrashLoopNotification(module: Module, message: String) {
+        val launchIntent = Intent(this, MainActivity::class.java)
+        val pendingIntent = PendingIntent.getActivity(
+            this,
+            module.id.hashCode(),
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
+            .setContentTitle("${module.displayName} stopped (crash loop)")
+            .setContentText(message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+            .setSmallIcon(android.R.drawable.stat_notify_error)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.notify(crashNotificationId(module.id), notification)
+    }
+
+    private fun dismissCrashLoopNotification(moduleId: String) {
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.cancel(crashNotificationId(moduleId))
+    }
+
+    private fun crashNotificationId(moduleId: String): Int {
+        return ALERT_NOTIFICATION_ID_BASE + (moduleId.hashCode() and 0x0FFF)
+    }
+
+    private fun buildNotification(): Notification {
+        val launchIntent = Intent(this, MainActivity::class.java)
+        val pendingIntent = PendingIntent.getActivity(
+            this,
+            0,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle(getString(R.string.supervisor_notification_title))
+            .setContentText(getString(R.string.supervisor_notification_text))
+            .setSmallIcon(android.R.drawable.stat_notify_sync)
+            .setOngoing(true)
+            .setContentIntent(pendingIntent)
+            .build()
+    }
+
+    private fun logDebug(message: String) {
+        Log.d(TAG, message)
+        LogStore.append(TAG, message, LogStore.Level.DEBUG)
+    }
+
+    private fun logInfo(message: String) {
+        Log.i(TAG, message)
+        LogStore.append(TAG, message, LogStore.Level.INFO)
+    }
+
+    private fun logWarn(message: String) {
+        Log.w(TAG, message)
+        LogStore.append(TAG, message, LogStore.Level.WARN)
+    }
+
+    private fun logError(message: String, throwable: Throwable? = null) {
+        Log.e(TAG, message, throwable)
+        LogStore.append(TAG, message, LogStore.Level.ERROR)
+    }
+
+    companion object {
+        const val ACTION_RELOAD_CONFIG = "com.example.pocketdroid.ACTION_RELOAD_CONFIG"
+        const val ACTION_START_MODULE = "com.example.pocketdroid.ACTION_START_MODULE"
+        const val ACTION_RESTART_MODULE = "com.example.pocketdroid.ACTION_RESTART_MODULE"
+        const val ACTION_STOP_MODULE = "com.example.pocketdroid.ACTION_STOP_MODULE"
+        const val EXTRA_MODULE_ID = "extra_module_id"
+
+        internal const val MAX_CONSECUTIVE_FAILURES = 5
+
+        private const val TAG = "SupervisorService"
+        private const val WAKE_LOCK_TAG = "PocketDroid:SupervisorWakeLock"
+        private const val WIFI_LOCK_TAG = "PocketDroid:SupervisorWifiLock"
+        private const val CHANNEL_ID = "pocketdroid_supervisor"
+        private const val ALERT_CHANNEL_ID = "pocketdroid_alerts"
+        private const val NOTIFICATION_ID = 1001
+        private const val ALERT_NOTIFICATION_ID_BASE = 2000
+        private const val CHECK_INTERVAL_MS = 15_000L
+        internal const val INITIAL_BACKOFF_MS = 5_000L
+        internal const val MAX_BACKOFF_MS = 60_000L
+        private const val MAX_BACKOFF_EXPONENT = 4
+
+        private val _isRunning = MutableStateFlow(false)
+        val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
+
+        internal fun computeBackoffMs(attempts: Int): Long {
+            val safeAttempts = attempts.coerceAtLeast(0).coerceAtMost(MAX_BACKOFF_EXPONENT)
+            val multiplier = 1L shl safeAttempts
+            return (INITIAL_BACKOFF_MS * multiplier).coerceAtMost(MAX_BACKOFF_MS)
+        }
+
+        internal fun shouldTripCrashLoop(
+            consecutiveFailures: Int,
+            maxFailures: Int = MAX_CONSECUTIVE_FAILURES,
+        ): Boolean = consecutiveFailures >= maxFailures
+
+        internal fun isStartupGraceExpired(
+            startedAtMs: Long,
+            nowMs: Long,
+            graceMs: Long = Module.DEFAULT_STARTUP_GRACE_MS,
+        ): Boolean = (nowMs - startedAtMs) >= graceMs
+    }
+}

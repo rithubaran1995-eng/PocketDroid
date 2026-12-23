@@ -1,0 +1,206 @@
+package com.example.pocketdroid
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class N8nModuleTest {
+
+    @Test
+    fun buildStartEnvironmentSetsExpectedDefaultsAndClampsHeap() {
+        val env = N8nModule.buildStartEnvironment(port = 5678, maxOldSpaceMb = 1024)
+        assertEquals("5678", env["N8N_PORT"])
+        assertEquals("0.0.0.0", env["N8N_LISTEN_ADDRESS"])
+        assertFalse(env.containsKey("N8N_HOST"))
+        assertEquals("/root/.n8n", env["N8N_USER_FOLDER"])
+        assertEquals("false", env["N8N_SECURE_COOKIE"])
+        assertEquals("--max-old-space-size=1024", env["NODE_OPTIONS"])
+        assertEquals("true", env["EXECUTIONS_DATA_PRUNE"])
+        assertEquals("168", env["EXECUTIONS_DATA_MAX_AGE"])
+        assertEquals("false", env["N8N_DIAGNOSTICS_ENABLED"])
+        assertEquals("false", env["N8N_METRICS"])
+        assertEquals("false", env["DB_SQLITE_VACUUM_ON_STARTUP"])
+        assertFalse(env.containsKey("N8N_WEBHOOK_URL"))
+        assertFalse(env.containsKey("N8N_EDITOR_BASE_URL"))
+
+        val clamped = N8nModule.buildStartEnvironment(port = 5679, maxOldSpaceMb = 64)
+        assertEquals("5679", clamped["N8N_PORT"])
+        assertEquals("--max-old-space-size=256", clamped["NODE_OPTIONS"])
+    }
+
+    @Test
+    fun buildStartEnvironmentRespectsLanToggleAndOptionalWebhookUrl() {
+        val lanOff = N8nModule.buildStartEnvironment(
+            port = 5678,
+            maxOldSpaceMb = 1024,
+            allowLanAccess = false,
+            webhookBaseUrl = "",
+        )
+        assertEquals("127.0.0.1", lanOff["N8N_LISTEN_ADDRESS"])
+        assertEquals("false", lanOff["N8N_SECURE_COOKIE"])
+        assertFalse(lanOff.containsKey("N8N_HOST"))
+        assertFalse(lanOff.containsKey("N8N_WEBHOOK_URL"))
+        assertFalse(lanOff.containsKey("N8N_EDITOR_BASE_URL"))
+
+        val lanOnWithWebhook = N8nModule.buildStartEnvironment(
+            port = 5678,
+            maxOldSpaceMb = 1024,
+            allowLanAccess = true,
+            webhookBaseUrl = "http://192.168.43.1:5678/",
+        )
+        assertEquals("0.0.0.0", lanOnWithWebhook["N8N_LISTEN_ADDRESS"])
+        assertEquals("false", lanOnWithWebhook["N8N_SECURE_COOKIE"])
+        assertEquals("http://192.168.43.1:5678/", lanOnWithWebhook["N8N_WEBHOOK_URL"])
+        assertEquals("http://192.168.43.1:5678/", lanOnWithWebhook["N8N_EDITOR_BASE_URL"])
+
+        val invalidWebhookIgnored = N8nModule.buildStartEnvironment(
+            port = 5678,
+            allowLanAccess = true,
+            webhookBaseUrl = "not a valid url",
+        )
+        assertFalse(invalidWebhookIgnored.containsKey("N8N_WEBHOOK_URL"))
+        assertFalse(invalidWebhookIgnored.containsKey("N8N_EDITOR_BASE_URL"))
+    }
+
+    @Test
+    fun httpHealthHelpersValidateUrlAndStatusCodes() {
+        assertEquals("http://127.0.0.1:5678/healthz", N8nModule.healthCheckUrl(5678))
+        assertTrue(N8nModule.isHealthyStatusCode(200))
+        assertTrue(N8nModule.isHealthyStatusCode(204))
+        assertFalse(N8nModule.isHealthyStatusCode(302))
+        assertFalse(N8nModule.isHealthyStatusCode(404))
+        assertFalse(N8nModule.isHealthyStatusCode(500))
+        assertEquals(5_000, N8nModule.HEALTH_CHECK_TIMEOUT_MS)
+        assertEquals(600_000L, N8nModule.STARTUP_GRACE_MS)
+        assertEquals(10_000L, N8nModule.HEALTH_CACHE_TTL_MS)
+        assertEquals(2, N8nModule.FAILURES_TO_LEAVE_RUNNING)
+        assertEquals(60_000L, N8nModule.OPEN_BUTTON_GRACE_MS)
+        assertEquals("2.50.16", N8nModule.N8N_VERSION)
+        assertEquals(
+            "npm install -g n8n@2.50.16 --no-audit --no-fund --fetch-retries=5 --fetch-retry-mintimeout=5000",
+            N8nModule.INSTALL_N8N_COMMAND,
+        )
+    }
+
+    @Test
+    fun uninitializedModuleReportsNotInstalledAndHandlesFailedState() {
+        val module = N8nModule()
+        assertFalse(module.isInstalled())
+        assertEquals(ModuleStatus.NOT_INSTALLED, module.status())
+        assertEquals(600_000L, module.startupGraceMs)
+
+        module.markFailed("crash loop")
+        assertEquals(ModuleStatus.FAILED, module.status())
+
+        module.clearFailed()
+        assertEquals(ModuleStatus.NOT_INSTALLED, module.status())
+    }
+
+    @Test
+    fun healthTrackerCachesResultWithinTenSecondTtl() {
+        var nowMs = 0L
+        var probeCalls = 0
+        var nextProbeResult = true
+        val tracker = HealthCheckTracker(
+            cacheTtlMs = 10_000L,
+            failuresBeforeUnhealthy = 2,
+            recentHealthyGraceMs = 60_000L,
+            clockMs = { nowMs },
+        )
+
+        // First call executes probe.
+        assertTrue(tracker.evaluate { probeCalls++; nextProbeResult })
+        assertEquals(1, probeCalls)
+
+        // Calls within 10s return cached value without invoking probe again.
+        nowMs = 3_000L
+        nextProbeResult = false
+        assertTrue(tracker.evaluate { probeCalls++; nextProbeResult })
+        nowMs = 9_999L
+        assertTrue(tracker.evaluate { probeCalls++; nextProbeResult })
+        assertEquals(1, probeCalls)
+
+        // At 10s cache expires and probe runs again.
+        nowMs = 10_000L
+        assertTrue(tracker.evaluate { probeCalls++; nextProbeResult }) // 1st failure debounced
+        assertEquals(2, probeCalls)
+    }
+
+    @Test
+    fun healthTrackerRequiresTwoConsecutiveFailuresToLeaveRunningAndTracksRecentSuccess() {
+        var nowMs = 0L
+        val tracker = HealthCheckTracker(
+            cacheTtlMs = 10_000L,
+            failuresBeforeUnhealthy = 2,
+            recentHealthyGraceMs = 60_000L,
+            clockMs = { nowMs },
+        )
+
+        // Before first success, failure is immediately false.
+        assertFalse(tracker.evaluate { false })
+        assertFalse(tracker.isRecentlyHealthy())
+
+        // Healthy response marks Running and records last success at t = 10s.
+        nowMs = 10_000L
+        assertTrue(tracker.evaluate { true })
+        assertTrue(tracker.isRecentlyHealthy())
+
+        // 1st failure after healthy keeps debounced state true (still Running).
+        nowMs = 20_000L
+        assertTrue(tracker.evaluate { false })
+        assertTrue(tracker.isRecentlyHealthy())
+
+        // Recovery resets failure count so a subsequent single failure still stays Running.
+        nowMs = 30_000L
+        assertTrue(tracker.evaluate { true })
+        nowMs = 40_000L
+        assertTrue(tracker.evaluate { false })
+
+        // 2nd consecutive failure flips Running -> Starting.
+        nowMs = 50_000L
+        assertFalse(tracker.evaluate { false })
+        // Still within 60s of last success (t = 30s -> 50s is 20s ago), so Open n8n stays enabled.
+        assertTrue(tracker.isRecentlyHealthy())
+
+        // Past 60s since last success (t = 30s + 60s = 90s), Open n8n turns off.
+        nowMs = 90_000L
+        assertFalse(tracker.isRecentlyHealthy())
+
+        // Reset clears all cached and recent health state.
+        tracker.reset()
+        assertFalse(tracker.isRecentlyHealthy(nowMs = 30_000L))
+    }
+
+    @Test
+    fun healthCheckNeverReportsHealthyWhenLaunchedProcessIsDead() {
+        var probeCalled = false
+        assertFalse(
+            N8nModule.shouldReportHealthy(launchedProcessAlive = false) {
+                probeCalled = true
+                true
+            }
+        )
+        assertFalse(probeCalled)
+
+        assertTrue(
+            N8nModule.shouldReportHealthy(launchedProcessAlive = true) {
+                probeCalled = true
+                true
+            }
+        )
+        assertTrue(probeCalled)
+    }
+
+    @Test
+    fun isPortInUseDetectsListeningSocketAndClearedPort() {
+        java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1")).use { server ->
+            val port = server.localPort
+            assertTrue(N8nModule.isPortInUse(host = "127.0.0.1", port = port, timeoutMs = 500))
+        }
+        val closedPort = java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1")).use {
+            it.localPort
+        }
+        assertFalse(N8nModule.isPortInUse(host = "127.0.0.1", port = closedPort, timeoutMs = 500))
+    }
+}

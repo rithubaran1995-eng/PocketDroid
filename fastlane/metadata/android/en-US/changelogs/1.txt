@@ -1,0 +1,7 @@
+Initial public release (v1.0.0):
+- Sandboxed Alpine Linux 3.23.8 (arm64-v8a) runtime via PRoot with SHA-256 check.
+- n8n 2.50.16 module with HTTP health monitoring, crash-loop protection, and clean process-tree shutdown.
+- Foreground SupervisorService with charging-only and boot-on-charge options.
+- Dashboard monitoring cards (RAM, app CPU, storage, network, battery) and local network sharing with QR code.
+- Settings toggle for LAN access (N8N_LISTEN_ADDRESS) and optional webhook base URL.
+- Interactive Alpine CLI with Running/Ready status tracking and rotating log files.

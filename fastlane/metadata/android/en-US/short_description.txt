@@ -1,0 +1,1 @@
+Self-hosted Alpine Linux & n8n server on Android (no root, proot)

@@ -1,0 +1,63 @@
+<resources>
+    <string name="app_name">Pocket Droid</string>
+
+    <!-- Supervisor notification -->
+    <string name="supervisor_channel_name">PocketDroid Supervisor</string>
+    <string name="supervisor_notification_title">PocketDroid Server</string>
+    <string name="supervisor_notification_text">Supervisor service is running</string>
+
+    <!-- Runtime card -->
+    <string name="card_runtime_title">Linux Runtime (proot + Alpine)</string>
+    <string name="setup_alpine">Setup Alpine</string>
+    <string name="test_alpine">Test Alpine</string>
+    <string name="runtime_proot_label">proot: %1$s</string>
+    <string name="runtime_alpine_label">Alpine rootfs: %1$s</string>
+    <string name="alpine_not_installed">Not installed</string>
+    <string name="alpine_downloading_pct">Downloading (%1$d%%)</string>
+    <string name="alpine_downloading_kb">Downloading (%1$d KB)</string>
+    <string name="alpine_verifying">Verifying SHA-256…</string>
+    <string name="alpine_extracting">Extracting (%1$d entries)</string>
+    <string name="alpine_configuring">Configuring rootfs…</string>
+    <string name="alpine_ready">Installed (%1$s)</string>
+    <string name="alpine_error">Error: %1$s</string>
+
+    <!-- Supervisor card -->
+    <string name="card_supervisor_title">Supervisor</string>
+    <string name="supervisor_running">Running</string>
+    <string name="supervisor_stopped">Stopped</string>
+    <string name="start_server">Start server</string>
+    <string name="stop_server">Stop server</string>
+    <string name="open_n8n">Open n8n (localhost:5678)</string>
+    <string name="battery_opt_exempt">Battery optimization: Unrestricted</string>
+    <string name="battery_opt_request">Allow background battery use</string>
+
+    <!-- Modules card -->
+    <string name="card_modules_title">Modules</string>
+    <string name="module_port_format">Port %1$d</string>
+    <string name="module_install">Install</string>
+    <string name="module_installing">Installing…</string>
+    <string name="module_status_not_installed">Not installed</string>
+    <string name="module_status_installing">Installing</string>
+    <string name="module_status_stopped">Stopped</string>
+    <string name="module_status_starting">Starting…</string>
+    <string name="module_status_running">Running</string>
+    <string name="module_status_error">Error</string>
+    <string name="module_enable_cd">Enable %1$s</string>
+
+    <!-- Settings card -->
+    <string name="card_settings_title">Power &amp; Boot Settings</string>
+    <string name="setting_start_on_boot">Start automatically on boot</string>
+    <string name="setting_only_charging">Only run modules while charging</string>
+    <string name="ppk_hint">Android 12+ tip: if child processes are killed under load, run via ADB:\nadb shell device_config put activity_manager max_phantom_processes 2147483647</string>
+
+    <!-- Logs card -->
+    <string name="card_logs_title">Live Logs</string>
+    <string name="log_filter_all">All</string>
+    <string name="log_filter_supervisor">Supervisor</string>
+    <string name="log_filter_alpine">Alpine</string>
+    <string name="log_filter_n8n">n8n</string>
+    <string name="clear_logs">Clear</string>
+    <string name="copy_logs">Copy</string>
+    <string name="logs_copied">Logs copied to clipboard</string>
+    <string name="logs_empty">No log entries yet.</string>
+</resources>

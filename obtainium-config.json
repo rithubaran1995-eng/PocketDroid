@@ -1,0 +1,9 @@
+[
+  {
+    "id": "io.github.rithubaran1995_eng.pocketdroid",
+    "url": "https://github.com/rithubaran1995-eng/PocketDroid",
+    "author": "rithubaran1995-eng",
+    "name": "Pocket Droid",
+    "additionalSettings": "{\"apkFilterRegEx\":\"arm64-v8a\\\\.apk$\"}"
+  }
+]

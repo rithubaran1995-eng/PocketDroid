@@ -1,0 +1,3 @@
+<resources>
+    <style name="Theme.PocketDroid" parent="android:Theme.Material.NoActionBar" />
+</resources>

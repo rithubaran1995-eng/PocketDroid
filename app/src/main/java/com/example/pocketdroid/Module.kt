@@ -1,0 +1,55 @@
+package com.example.pocketdroid
+
+import android.content.Context
+
+enum class ModuleStatus {
+    NOT_INSTALLED,
+    INSTALLING,
+    STOPPED,
+    STARTING,
+    RUNNING,
+    FAILED,
+    ERROR,
+}
+
+interface Module {
+    val id: String
+    val displayName: String
+    val port: Int
+    val startupGraceMs: Long
+        get() = DEFAULT_STARTUP_GRACE_MS
+
+    fun init(context: Context) {}
+
+    fun isInstalled(): Boolean = false
+
+    fun install() {}
+
+    fun start() {}
+
+    fun stop() {}
+
+    fun isRunning(): Boolean = false
+
+    fun isHealthy(): Boolean = isRunning()
+
+    fun canOpenInBrowser(): Boolean = isRunning() && isHealthy()
+
+    fun markFailed(reason: String?) {}
+
+    fun clearFailed() {}
+
+    fun isFailureFatal(): Boolean = false
+
+    fun status(): ModuleStatus {
+        return when {
+            !isInstalled() -> ModuleStatus.NOT_INSTALLED
+            isRunning() -> if (isHealthy()) ModuleStatus.RUNNING else ModuleStatus.STARTING
+            else -> ModuleStatus.STOPPED
+        }
+    }
+
+    companion object {
+        const val DEFAULT_STARTUP_GRACE_MS = 600_000L
+    }
+}
