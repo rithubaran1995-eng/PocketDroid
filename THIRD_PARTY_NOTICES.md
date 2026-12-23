@@ -2,16 +2,18 @@
 
 PocketDroid itself is licensed under the **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)** — see [LICENSE](LICENSE).
 
-## Bundled Native Binaries (`app/src/main/jniLibs/arm64-v8a/`)
+## Native Binaries Built from Source (`scripts/build-native.sh`)
 
-The following `arm64-v8a` binaries are currently bundled from official Termux `aarch64` packages (`libtalloc.so.2` `DT_NEEDED`/`DT_SONAME` patched to `libtalloc.so` for Android dynamic linking):
+All 4 `arm64-v8a` native binaries are compiled reproducibly from pinned upstream source code (no prebuilt `.so` blobs committed in git):
 
-| Binary | Project | License | Upstream Source |
-| --- | --- | --- | --- |
-| `libproot.so` | PRoot (Termux fork) | GPL-2.0-or-later | <https://github.com/termux/proot> |
-| `libproot-loader.so` | PRoot Loader (Termux fork) | GPL-2.0-or-later | <https://github.com/termux/proot> |
-| `libtalloc.so` | Samba `talloc` | LGPL-3.0-or-later | <https://talloc.samba.org/> |
-| `libandroid-shmem.so` | `libandroid-shmem` | BSD-3-Clause | <https://github.com/termux/libandroid-shmem> |
+| Output Binary | Upstream Project | Version / Pinned Ref | License | Source Location |
+| --- | --- | --- | --- | --- |
+| `libproot.so` | [`termux/proot`](https://github.com/termux/proot) | `v5.1.107.102` (`52d65a4dc140ca554d241a1438ddd4f6b00c9813`) | GPL-2.0-or-later | git submodule `third_party/proot` |
+| `libproot-loader.so` | [`termux/proot`](https://github.com/termux/proot) | `v5.1.107.102` (`52d65a4dc140ca554d241a1438ddd4f6b00c9813`) | GPL-2.0-or-later | git submodule `third_party/proot` |
+| `libtalloc.so` | Samba [`talloc`](https://www.samba.org/ftp/talloc/) | `2.5.0` (`sha256: 912afa237510ae542a7733998eb18a12bcda35ab6729c8e2ddb43e8d0ebab007`) | LGPL-3.0-or-later | vendored `third_party/talloc/{talloc.c,talloc.h,LICENSE}` + minimal `replace.h` |
+| `libandroid-shmem.so` | [`termux/libandroid-shmem`](https://github.com/termux/libandroid-shmem) | `v0.7` (`7f0bd7e25dbdd146265aff7c6a890029e374622d`) | BSD-3-Clause | git submodule `third_party/libandroid-shmem` |
+
+`libtalloc.so` is linked directly with `-Wl,-soname,libtalloc.so` — no `patchelf` binary patching is performed.
 
 ## Downloaded at Runtime (Not Bundled in the APK)
 

@@ -4,18 +4,25 @@ on:
   push:
     tags:
       - "v*"
+    branches:
+      - "feat/native-source-build"
   workflow_dispatch:
 
 permissions:
   contents: write
+
+env:
+  NDK_VERSION: "27.2.12479018"
 
 jobs:
   build-and-release:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository
+      - name: Checkout repository (with pinned native submodules)
         uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -26,7 +33,7 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Set up Android SDK licenses
+      - name: Set up Android SDK licenses and NDK
         shell: bash
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
@@ -39,7 +46,35 @@ jobs:
             exit 1
           fi
           { yes || true; } | "$SDKMGR" --licenses > /dev/null
-          echo "Android SDK licenses accepted using $SDKMGR"
+          "$SDKMGR" "ndk;${NDK_VERSION}" > /dev/null
+          echo "ANDROID_NDK_HOME=${SDK_ROOT}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+          echo "Android SDK licenses accepted and NDK ${NDK_VERSION} ready"
+
+      - name: Build native binaries from source (arm64-v8a)
+        shell: bash
+        run: |
+          chmod +x scripts/build-native.sh
+          if ! ./scripts/build-native.sh 2>&1 | tee /tmp/native-build.log; then
+            ERR_LINE="$(grep -iE 'error:|fatal:|undefined reference' /tmp/native-build.log | tail -n 10 | tr '\n' ' ' | cut -c1-800)"
+            echo "::error::Native build failed: ${ERR_LINE:-$(tail -n 5 /tmp/native-build.log | tr '\n' ' ')}"
+            exit 1
+          fi
+
+      - name: Upload built native binaries artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pocketdroid-native-arm64-v8a
+          path: app/src/main/jniLibs/arm64-v8a/*.so
+
+      - name: Verify no tracked .so blobs exist in git
+        shell: bash
+        run: |
+          TRACKED="$(git ls-files '*.so')"
+          if [ -n "$TRACKED" ]; then
+            echo "ERROR: Prebuilt .so files are tracked in git: $TRACKED" >&2
+            exit 1
+          fi
+          echo "Confirmed: zero .so binaries tracked in git."
 
       - name: Make gradlew executable
         run: chmod +x gradlew
@@ -70,6 +105,7 @@ jobs:
         run: |
           mkdir -p dist
           TAG_NAME="${GITHUB_REF_NAME:-snapshot}"
+          TAG_NAME="${TAG_NAME//\//-}"
           SIGNED_APK="app/build/outputs/apk/release/app-release.apk"
           UNSIGNED_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
           if [ -f "$SIGNED_APK" ]; then
