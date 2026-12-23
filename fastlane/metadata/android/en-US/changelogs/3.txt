@@ -1,0 +1,5 @@
+Release v1.0.2:
+- All 4 arm64-v8a native binaries (libproot.so, libproot-loader.so, libtalloc.so, libandroid-shmem.so) are now compiled reproducibly from pinned upstream source code via Android NDK r27c (zero prebuilt .so blobs in git).
+- Eliminated the patchelf libtalloc.so.2 binary patch by linking libtalloc.so with -Wl,-soname,libtalloc.so.
+- Built with 16 KB page alignment and Android API 29 ASharedMemory support in libandroid-shmem.
+- Verified live on Android 15 (Test Alpine exit 0, CLI aarch64 shell, n8n 2.50.16 Running in 61.7s, graceful SIGTERM stop in 1.04s).

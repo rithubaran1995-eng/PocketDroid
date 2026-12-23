@@ -44,6 +44,18 @@ Verify downloaded APKs against `SHA256SUMS.txt` attached to each release.
 
 ## Build from Source
 
+1. Build the 4 `arm64-v8a` native binaries (`libproot.so`, `libproot-loader.so`, `libtalloc.so`, `libandroid-shmem.so`) from the pinned submodules/sources in `third_party/` using Linux, macOS, or WSL2 with Android NDK `27.2.12479018`:
+
+```bash
+git submodule update --init --recursive
+export ANDROID_NDK_HOME=/path/to/android-sdk/ndk/27.2.12479018
+./scripts/build-native.sh
+```
+
+*(On Windows without WSL2, copy the `pocketdroid-native-arm64-v8a` artifact from GitHub Actions into `app/src/main/jniLibs/arm64-v8a/` — those files are gitignored.)*
+
+2. Run unit tests and build the APK:
+
 ```bash
 ./gradlew testDebugUnitTest assembleDebug
 ```
@@ -70,11 +82,10 @@ To publish signed APKs automatically on `v*` tags via [`.github/workflows/releas
 
 ## Distribution Status
 
-- **GitHub Releases / Obtainium / Komi Store:** Ready after creating the public repo, adding signing secrets, and pushing tag `v1.0.0`.
-- **IzzyOnDroid / Main F-Droid:** Requires follow-up before submission:
-  1. Replace the 4 prebuilt `.so` libraries in `app/src/main/jniLibs/arm64-v8a/` with source builds (required for main F-Droid).
-  2. Confirm policy compatibility for `n8n` (licensed under the **Sustainable Use License**, not OSI-approved FOSS).
-  3. Confirm release APK size (≤ 30 MB for IzzyOnDroid) and `compileSdk 37` / AGP `9.5.3` builder availability.
+- **GitHub Releases:** Live & signed (`v1.0.2` — 100% built from source, zero prebuilt `.so` blobs in git).
+- **Obtainium:** Live via README badge, [`obtainium-config.json`](obtainium-config.json), and community catalog PR submitted.
+- **Komi Store:** Ready for auto-discovery (public repo, topics, signed `.apk` releases).
+- **IzzyOnDroid / Main F-Droid:** Submissions / RFP filed. All 4 native binaries are now built reproducibly from source (`scripts/build-native.sh`); awaiting reviewer feedback on `n8n`'s **Sustainable Use License** (downloaded only at runtime on explicit user click) and `compileSdk 37` / AGP `9.5.3` buildserver support.
 
 ## License & Third-Party Notices
 
