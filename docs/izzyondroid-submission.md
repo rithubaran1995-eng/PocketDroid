@@ -42,4 +42,4 @@ Post as a new issue at: <https://gitlab.com/IzzyOnDroid/repo/-/issues/new>
 - [x] Release APK is built with `dependenciesInfo { includeInApk = false; includeInBundle = false }`.
 - [x] No trackers, analytics, or ads.
 - [x] Release tag `v1.0.0` pushed with signed `pocketdroid-v1.0.0-arm64-v8a.apk` and `SHA256SUMS.txt`.
-- [ ] Phone screenshots added under `fastlane/metadata/android/en-US/images/phoneScreenshots/`.
+- [x] Phone screenshots added under `fastlane/metadata/android/en-US/images/phoneScreenshots/` (4 Compose-rendered 1080×1920 PNGs).

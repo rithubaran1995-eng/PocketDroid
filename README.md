@@ -22,6 +22,14 @@ Verify downloaded APKs against `SHA256SUMS.txt` attached to each release.
 - **Live monitoring cards:** RAM, app-only CPU (`/proc/self/stat`), storage, Wi-Fi/app network rates, and battery level/charging/temperature (with > 40 °C warning).
 - **Alpine CLI & rotating logs:** Interactive `/bin/sh` shell with **Running… / Ready** status tracking, command history, and a log viewer backed by rotating files (1 MiB × 3).
 
+## Screenshots
+
+| Dashboard | Alpine CLI | Logs | Settings |
+| :---: | :---: | :---: | :---: |
+| ![Dashboard](fastlane/metadata/android/en-US/images/phoneScreenshots/1_dashboard.png) | ![Alpine CLI](fastlane/metadata/android/en-US/images/phoneScreenshots/2_cli.png) | ![Logs](fastlane/metadata/android/en-US/images/phoneScreenshots/3_logs.png) | ![Settings](fastlane/metadata/android/en-US/images/phoneScreenshots/4_settings.png) |
+
+*(Rendered from Jetpack Compose `@Preview` screens; swap with live device captures anytime.)*
+
 ## Requirements
 
 - Android 10 (API 29) or newer
