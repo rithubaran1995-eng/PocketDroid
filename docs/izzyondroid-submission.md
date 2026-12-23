@@ -2,7 +2,7 @@
 
 Post as a new issue at: <https://gitlab.com/IzzyOnDroid/repo/-/issues/new>
 
-*(Replace `<commit/tag>` once `v1.0.0` is published and signed on GitHub, and verify `fastlane/metadata/android/en-US/images/` includes screenshots.)*
+*(Verify `fastlane/metadata/android/en-US/images/` includes phone screenshots before posting.)*
 
 ---
 
@@ -12,10 +12,12 @@ Post as a new issue at: <https://gitlab.com/IzzyOnDroid/repo/-/issues/new>
 
 - **Package Name (`applicationId`):** `io.github.rithubaran1995_eng.pocketdroid`
 - **Source Code:** <https://github.com/rithubaran1995-eng/PocketDroid>
-- **Releases (Signed APK, `arm64-v8a`):** <https://github.com/rithubaran1995-eng/PocketDroid/releases>
+- **Releases (Signed APK, `arm64-v8a`):** <https://github.com/rithubaran1995-eng/PocketDroid/releases/tag/v1.0.0>
 - **License:** `GPL-3.0-or-later`
 - **Category:** System / Development (Self-hosted server)
-- **APK Size:** ~6.5 MB (`arm64-v8a` only; well under 30 MB limit)
+- **APK Size:** `6,543,926` bytes / `6.24 MiB` (`arm64-v8a` only; well under 30 MB limit)
+- **APK SHA-256 (`v1.0.0`):** `3ea31e2e7eff797db0cd08b8035f94899a2a9cf1e4f9d31259323a5a78456f64`
+- **Signing Cert SHA-256:** `19394db6d104c9a643e304f5a50ae8be2aca2dc0a657b8ad1925d3aedf346106`
 - **Fastlane Metadata:** Included in repo at `fastlane/metadata/android/en-US/`
 - **Trackers / Ads / Proprietary SDKs:** None (AndroidX, Jetpack Compose, Apache Commons Compress, Kotlin Coroutines/Serialization, ZXing Core)
 
@@ -39,5 +41,5 @@ Post as a new issue at: <https://gitlab.com/IzzyOnDroid/repo/-/issues/new>
 - [x] Source code is public under an OSI-approved license (`GPL-3.0-or-later`).
 - [x] Release APK is built with `dependenciesInfo { includeInApk = false; includeInBundle = false }`.
 - [x] No trackers, analytics, or ads.
-- [ ] Release tag `v1.0.0` pushed with signed `pocketdroid-v1.0.0-arm64-v8a.apk` and `SHA256SUMS.txt`.
+- [x] Release tag `v1.0.0` pushed with signed `pocketdroid-v1.0.0-arm64-v8a.apk` and `SHA256SUMS.txt`.
 - [ ] Phone screenshots added under `fastlane/metadata/android/en-US/images/phoneScreenshots/`.
