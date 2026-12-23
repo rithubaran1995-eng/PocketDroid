@@ -1,0 +1,6 @@
+Release v1.0.1:
+- Added device-stored Backup & Import for both n8n data (/root/.n8n, excluding .cache) and Pocket Droid operations/settings using Android's file picker so backups survive uninstalls.
+- Supports legacy/manual .n8n .tar.gz archives, independent Data/Operations checkboxes, running-server safety guard, and rolling root/.n8n.pre-restore-bak copy.
+- Hardened tar.gz archiving with per-file snapshots (prevents live database.sqlite-wal/log size-mismatch failures) and external-to-internal storage fallback.
+- Fixed UI-thread lag and disk I/O stalls (offloaded network interface enumeration, ZXing QR encoding, log file writes, log filtering/formatting, and battery checks; hoisted CPU stat regex; deduplicated Dashboard state updates).
+- Fixed misleading "port 5678 free" stop log during external port conflicts and improved Import dialog checkbox accessibility.
