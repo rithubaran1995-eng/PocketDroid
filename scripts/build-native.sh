@@ -32,7 +32,7 @@ if [ ! -d "${TOOLCHAIN}/bin" ]; then
   exit 1
 fi
 
-API_LEVEL="${ANDROID_API_LEVEL:-24}"
+API_LEVEL="${ANDROID_API_LEVEL:-29}"
 CC="${TOOLCHAIN}/bin/aarch64-linux-android${API_LEVEL}-clang"
 STRIP="${TOOLCHAIN}/bin/llvm-strip"
 OBJCOPY="${TOOLCHAIN}/bin/llvm-objcopy"
@@ -83,6 +83,9 @@ echo "==> [3/4] Building proot + unbundled loader (v5.1.107.102)"
 PROOT_SRC="${ROOT_DIR}/third_party/proot/src"
 export PROOT_UNBUNDLE_LOADER="/data/data/io.github.rithubaran1995_eng.pocketdroid"
 
+CPPFLAGS="-DARG_MAX=131072 -DVERSION=\\\"5.1.107.102\\\" -I${PROOT_BUILD} -I${STAGE_INC}" \
+CFLAGS="-O2 ${REPRO_FLAGS}" \
+LDFLAGS="-L${STAGE_LIB} ${PAGE_ALIGN_LDFLAGS}" \
 make -C "${PROOT_BUILD}" -f "${PROOT_SRC}/GNUmakefile" \
   CC="${CC}" \
   LD="${CC}" \
@@ -92,9 +95,6 @@ make -C "${PROOT_BUILD}" -f "${PROOT_SRC}/GNUmakefile" \
   GIT=false \
   PROOT_WITH_LIBANDROID_SHMEM=true \
   PROOT_UNBUNDLE_LOADER="${PROOT_UNBUNDLE_LOADER}" \
-  CPPFLAGS="-D_FILE_OFFSET_BITS=64 -D_GNU_SOURCE -DARG_MAX=131072 -DVERSION=\\\"5.1.107.102\\\" -I${PROOT_BUILD} -I${PROOT_SRC} -I${STAGE_INC}" \
-  CFLAGS="-Wall -Wextra -O2 ${REPRO_FLAGS}" \
-  LDFLAGS="-L${STAGE_LIB} -Wl,-z,noexecstack ${PAGE_ALIGN_LDFLAGS}" \
   V=1 \
   proot loader/loader
 

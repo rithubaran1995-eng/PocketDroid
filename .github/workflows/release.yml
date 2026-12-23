@@ -54,7 +54,11 @@ jobs:
         shell: bash
         run: |
           chmod +x scripts/build-native.sh
-          ./scripts/build-native.sh
+          if ! ./scripts/build-native.sh 2>&1 | tee /tmp/native-build.log; then
+            ERR_LINE="$(grep -iE 'error:|fatal:|undefined reference' /tmp/native-build.log | tail -n 10 | tr '\n' ' ' | cut -c1-800)"
+            echo "::error::Native build failed: ${ERR_LINE:-$(tail -n 5 /tmp/native-build.log | tr '\n' ' ')}"
+            exit 1
+          fi
 
       - name: Upload built native binaries artifact
         uses: actions/upload-artifact@v4
