@@ -82,12 +82,13 @@ cp "${TALLOC_SRC}/talloc.h" "${STAGE_INC}/talloc.h"
 
 echo "==> [3/4] Building proot + unbundled loader (v5.1.107.102)"
 PROOT_SRC="${ROOT_DIR}/third_party/proot/src"
+cp -a "${PROOT_SRC}/." "${PROOT_BUILD}/"
 export PROOT_UNBUNDLE_LOADER="/data/data/io.github.rithubaran1995_eng.pocketdroid"
 
 CPPFLAGS="-DARG_MAX=131072 -DVERSION=\\\"5.1.107.102\\\" -I${PROOT_BUILD} -I${STAGE_INC}" \
 CFLAGS="-O2 ${REPRO_FLAGS}" \
 LDFLAGS="-L${STAGE_LIB} ${PAGE_ALIGN_LDFLAGS}" \
-make -C "${PROOT_BUILD}" -f "${PROOT_SRC}/GNUmakefile" \
+make -C "${PROOT_BUILD}" \
   CC="${CC}" \
   LD="${CC}" \
   STRIP="${STRIP}" \
