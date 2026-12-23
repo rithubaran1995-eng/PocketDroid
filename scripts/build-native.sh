@@ -83,6 +83,9 @@ cp "${TALLOC_SRC}/talloc.h" "${STAGE_INC}/talloc.h"
 echo "==> [3/4] Building proot + unbundled loader (v5.1.107.102)"
 PROOT_SRC="${ROOT_DIR}/third_party/proot/src"
 cp -a "${PROOT_SRC}/." "${PROOT_BUILD}/"
+# NDK r27c Clang treats implicit strcmp/memset declarations as errors; ashmem_memfd.c omits <string.h>.
+{ printf '#include <string.h>\n'; cat "${PROOT_BUILD}/extension/ashmem_memfd/ashmem_memfd.c"; } > "${PROOT_BUILD}/extension/ashmem_memfd/ashmem_memfd.c.tmp"
+mv "${PROOT_BUILD}/extension/ashmem_memfd/ashmem_memfd.c.tmp" "${PROOT_BUILD}/extension/ashmem_memfd/ashmem_memfd.c"
 export PROOT_UNBUNDLE_LOADER="/data/data/io.github.rithubaran1995_eng.pocketdroid"
 
 CPPFLAGS="-DARG_MAX=131072 -DVERSION=\\\"5.1.107.102\\\" -I${PROOT_BUILD} -I${STAGE_INC}" \
