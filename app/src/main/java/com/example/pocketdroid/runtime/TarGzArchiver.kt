@@ -12,7 +12,11 @@ import java.nio.file.Files
 
 object TarGzArchiver {
 
-    fun archiveDirectory(sourceDir: File, outputFile: File): Int {
+    fun archiveDirectory(
+        sourceDir: File,
+        outputFile: File,
+        excludeDirNames: Set<String> = emptySet(),
+    ): Int {
         if (!sourceDir.exists() || !sourceDir.isDirectory) {
             throw IOException("Source directory does not exist: ${sourceDir.absolutePath}")
         }
@@ -21,7 +25,9 @@ object TarGzArchiver {
             throw IOException("Failed to create backup directory: ${parentDir.absolutePath}")
         }
 
-        val tempFile = File(parentDir ?: sourceDir.parentFile, "${outputFile.name}.tmp")
+        val workDir = parentDir ?: sourceDir.parentFile ?: throw IOException("No writable parent directory for backup")
+        val tempFile = File(workDir, "${outputFile.name}.tmp")
+        val entrySnapshot = File(workDir, "${outputFile.name}.entry.tmp")
         var entryCount = 0
         try {
             FileOutputStream(tempFile).use { fos ->
@@ -30,12 +36,20 @@ object TarGzArchiver {
                         TarArchiveOutputStream(gzip).use { tar ->
                             tar.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX)
                             tar.setBigNumberMode(TarArchiveOutputStream.BIGNUMBER_POSIX)
-                            entryCount = writeTree(sourceDir, sourceDir, tar)
+                            entryCount = writeTree(
+                                rootDir = sourceDir,
+                                current = sourceDir,
+                                tar = tar,
+                                entrySnapshot = entrySnapshot,
+                                excludeDirNames = excludeDirNames,
+                            )
                         }
                     }
                 }
             }
-            if (outputFile.exists()) outputFile.delete()
+            if (outputFile.exists() && !outputFile.delete()) {
+                throw IOException("Failed to replace existing backup: ${outputFile.absolutePath}")
+            }
             if (!tempFile.renameTo(outputFile)) {
                 tempFile.copyTo(outputFile, overwrite = true)
                 tempFile.delete()
@@ -44,10 +58,18 @@ object TarGzArchiver {
         } catch (e: Exception) {
             if (tempFile.exists()) tempFile.delete()
             throw e
+        } finally {
+            if (entrySnapshot.exists()) entrySnapshot.delete()
         }
     }
 
-    private fun writeTree(rootDir: File, current: File, tar: TarArchiveOutputStream): Int {
+    private fun writeTree(
+        rootDir: File,
+        current: File,
+        tar: TarArchiveOutputStream,
+        entrySnapshot: File,
+        excludeDirNames: Set<String>,
+    ): Int {
         val children = current.listFiles()?.sortedBy { it.name } ?: return 0
         var count = 0
         for (child in children) {
@@ -66,16 +88,36 @@ object TarGzArchiver {
                     count += 1
                 }
                 child.isDirectory -> {
-                    val dirEntry = TarArchiveEntry("$relativePath/")
+                    if (child.name in excludeDirNames) {
+                        continue
+                    }
+                    val dirEntry = TarArchiveEntry("$relativePath/").apply {
+                        mode = DIR_MODE
+                        modTime = java.util.Date(child.lastModified().coerceAtLeast(0L))
+                    }
                     tar.putArchiveEntry(dirEntry)
                     tar.closeArchiveEntry()
                     count += 1
-                    count += writeTree(rootDir, child, tar)
+                    count += writeTree(
+                        rootDir = rootDir,
+                        current = child,
+                        tar = tar,
+                        entrySnapshot = entrySnapshot,
+                        excludeDirNames = excludeDirNames,
+                    )
                 }
                 child.isFile -> {
-                    val fileEntry = TarArchiveEntry(child, relativePath)
+                    // Snapshot each regular file before writing the tar header so live files
+                    // (e.g. database.sqlite-wal or n8nEventLog.log) cannot trigger a header/body
+                    // size mismatch in TarArchiveOutputStream.
+                    val snapshotSize = snapshotFile(child, entrySnapshot)
+                    val fileEntry = TarArchiveEntry(relativePath).apply {
+                        size = snapshotSize
+                        mode = if (child.canExecute()) EXEC_FILE_MODE else REGULAR_FILE_MODE
+                        modTime = java.util.Date(child.lastModified().coerceAtLeast(0L))
+                    }
                     tar.putArchiveEntry(fileEntry)
-                    FileInputStream(child).use { input ->
+                    FileInputStream(entrySnapshot).use { input ->
                         input.copyTo(tar)
                     }
                     tar.closeArchiveEntry()
@@ -85,4 +127,18 @@ object TarGzArchiver {
         }
         return count
     }
+
+    private fun snapshotFile(source: File, destination: File): Long {
+        var bytesCopied = 0L
+        FileInputStream(source).use { input ->
+            FileOutputStream(destination, false).use { output ->
+                bytesCopied = input.copyTo(output)
+            }
+        }
+        return bytesCopied
+    }
+
+    private const val DIR_MODE = 0x41ED // 040755
+    private const val REGULAR_FILE_MODE = 0x81A4 // 0100644
+    private const val EXEC_FILE_MODE = 0x81ED // 0100755
 }

@@ -1,6 +1,7 @@
 package com.example.pocketdroid.data
 
 import android.content.Context
+import android.util.Log
 import com.example.pocketdroid.LogStore
 import com.example.pocketdroid.runtime.AlpineDiagnostics
 import com.example.pocketdroid.runtime.AlpineInstaller
@@ -59,24 +60,39 @@ class RuntimeRepository(
             if (!n8nDir.exists() || !n8nDir.isDirectory) {
                 throw IOException("n8n data folder not found at ${n8nDir.absolutePath}")
             }
-            val externalRoot = appContext.getExternalFilesDir(null)
-                ?: throw IOException("External files directory is unavailable")
-            val backupDir = File(externalRoot, BACKUPS_DIR_NAME)
+            val (backupDir, usedFallback) = resolveWritableBackupDir(
+                externalFilesRoot = appContext.getExternalFilesDir(null),
+                internalFilesRoot = appContext.filesDir,
+                subDirName = BACKUPS_DIR_NAME,
+            )
+            if (usedFallback) {
+                LogStore.append(
+                    TAG,
+                    "External backups folder unavailable; saving backup to internal app storage: ${backupDir.absolutePath}",
+                    LogStore.Level.WARN,
+                )
+            }
             val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
             val outputFile = File(backupDir, "n8n-backup-$stamp.tar.gz")
 
-            val entryCount = TarGzArchiver.archiveDirectory(n8nDir, outputFile)
+            val entryCount = TarGzArchiver.archiveDirectory(
+                sourceDir = n8nDir,
+                outputFile = outputFile,
+                excludeDirNames = BACKUP_EXCLUDE_DIRS,
+            )
             val savedPath = outputFile.absolutePath
+            val sizeKb = (outputFile.length() / 1024L).coerceAtLeast(1L)
             LogStore.append(
                 TAG,
-                "Backed up n8n data ($entryCount entries) to $savedPath",
+                "Backed up n8n data ($entryCount entries, ${sizeKb} KB, excluding .cache) to $savedPath",
                 LogStore.Level.INFO,
             )
             Result.success(savedPath)
         } catch (e: Exception) {
-            val message = e.message ?: "Backup failed"
-            LogStore.append(TAG, "n8n backup failed: $message", LogStore.Level.ERROR)
-            Result.failure(e)
+            val detail = "${e::class.java.simpleName}: ${e.message ?: "unknown error"}"
+            Log.e(TAG, "n8n backup failed: $detail", e)
+            LogStore.append(TAG, "n8n backup failed: $detail", LogStore.Level.ERROR)
+            Result.failure(IOException(detail, e))
         }
     }
 
@@ -84,6 +100,36 @@ class RuntimeRepository(
         private const val TAG = "Backup"
         private const val N8N_DATA_REL_PATH = "root/.n8n"
         private const val BACKUPS_DIR_NAME = "backups"
+        internal val BACKUP_EXCLUDE_DIRS = setOf(".cache")
+
+        internal fun resolveWritableBackupDir(
+            externalFilesRoot: File?,
+            internalFilesRoot: File,
+            subDirName: String = BACKUPS_DIR_NAME,
+        ): Pair<File, Boolean> {
+            if (externalFilesRoot != null) {
+                val candidate = File(externalFilesRoot, subDirName)
+                if (tryEnsureWritableDir(candidate)) {
+                    return candidate to false
+                }
+            }
+            val fallback = File(internalFilesRoot, subDirName)
+            if (!tryEnsureWritableDir(fallback)) {
+                throw IOException("Failed to create writable backup directory: ${fallback.absolutePath}")
+            }
+            return fallback to true
+        }
+
+        private fun tryEnsureWritableDir(dir: File): Boolean {
+            return try {
+                if (!dir.exists() && !dir.mkdirs()) {
+                    return false
+                }
+                dir.isDirectory && dir.canWrite()
+            } catch (_: SecurityException) {
+                false
+            }
+        }
     }
 }
 
