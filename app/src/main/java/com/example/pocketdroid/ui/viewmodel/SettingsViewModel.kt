@@ -1,9 +1,11 @@
 package com.example.pocketdroid.ui.viewmodel
 
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.pocketdroid.ModuleStatus
 import com.example.pocketdroid.N8nModule
+import com.example.pocketdroid.data.BackupPreview
 import com.example.pocketdroid.data.LocalNetworkAddressMonitor
 import com.example.pocketdroid.data.ModulesRepository
 import com.example.pocketdroid.data.RuntimePathsInfo
@@ -29,7 +31,12 @@ data class SettingsUiState(
     val batteryOptExempt: Boolean = false,
     val pathsInfo: RuntimePathsInfo? = null,
     val isBackingUp: Boolean = false,
+    val isImporting: Boolean = false,
     val lastBackupPath: String? = null,
+    val lastRestoreSummary: String? = null,
+    val pendingImport: BackupPreview? = null,
+    val restoreDataChecked: Boolean = true,
+    val restoreOperationsChecked: Boolean = true,
     val backupError: String? = null,
     val userMessage: String? = null,
     val requestBatterySettingsEvent: Boolean = false,
@@ -165,8 +172,118 @@ class SettingsViewModel(
         }
     }
 
+    fun onExportBackupToUri(uri: Uri) {
+        if (_uiState.value.isBackingUp || _uiState.value.isImporting) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBackingUp = true, backupError = null) }
+            val result = runtimeRepository.exportFullBackupToUri(uri)
+            _uiState.update { state ->
+                result.fold(
+                    onSuccess = { summary ->
+                        val sizeKb = (summary.archiveSizeBytes / 1024L).coerceAtLeast(1L)
+                        state.copy(
+                            isBackingUp = false,
+                            lastBackupPath = "${summary.destinationLabel} ($sizeKb KB)",
+                            userMessage = "Backup saved (data + operations)",
+                        )
+                    },
+                    onFailure = { err ->
+                        state.copy(
+                            isBackingUp = false,
+                            backupError = err.message ?: "Backup export failed",
+                        )
+                    },
+                )
+            }
+        }
+    }
+
+    fun onImportBackupUriSelected(uri: Uri) {
+        if (_uiState.value.isBackingUp || _uiState.value.isImporting) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isImporting = true, backupError = null, lastRestoreSummary = null) }
+            val result = runtimeRepository.inspectBackupFromUri(uri)
+            _uiState.update { state ->
+                result.fold(
+                    onSuccess = { preview ->
+                        state.copy(
+                            isImporting = false,
+                            pendingImport = preview,
+                            restoreDataChecked = preview.hasN8nData,
+                            restoreOperationsChecked = preview.hasOperations,
+                        )
+                    },
+                    onFailure = { err ->
+                        state.copy(
+                            isImporting = false,
+                            backupError = err.message ?: "Failed to read backup archive",
+                        )
+                    },
+                )
+            }
+        }
+    }
+
+    fun onRestoreDataToggle(enabled: Boolean) {
+        _uiState.update { it.copy(restoreDataChecked = enabled) }
+    }
+
+    fun onRestoreOperationsToggle(enabled: Boolean) {
+        _uiState.update { it.copy(restoreOperationsChecked = enabled) }
+    }
+
+    fun onCancelImport() {
+        runtimeRepository.clearPendingImport()
+        _uiState.update { it.copy(pendingImport = null) }
+    }
+
+    fun onConfirmImport() {
+        val state = _uiState.value
+        val preview = state.pendingImport ?: return
+        val wantData = state.restoreDataChecked && preview.hasN8nData
+        val wantOps = state.restoreOperationsChecked && preview.hasOperations
+        if (!wantData && !wantOps) {
+            _uiState.update { it.copy(backupError = "Select data or operations to restore.") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isImporting = true, pendingImport = null, backupError = null) }
+            val result = runtimeRepository.applyPendingImport(
+                restoreData = wantData,
+                restoreOperations = wantOps,
+            )
+            _uiState.update { current ->
+                result.fold(
+                    onSuccess = { summary ->
+                        val restoredParts = buildList {
+                            if (summary.restoredData) add("n8n data")
+                            if (summary.restoredOperations) add("operations & settings")
+                        }.joinToString(" + ")
+                        val detail = if (summary.preRestoreBackupPath != null) {
+                            "Restored $restoredParts. Previous data kept at ${summary.preRestoreBackupPath}"
+                        } else {
+                            "Restored $restoredParts."
+                        }
+                        current.copy(
+                            isImporting = false,
+                            lastRestoreSummary = detail,
+                            restartN8nNeeded = false,
+                            userMessage = "Restore complete: $restoredParts",
+                        )
+                    },
+                    onFailure = { err ->
+                        current.copy(
+                            isImporting = false,
+                            backupError = err.message ?: "Restore failed",
+                        )
+                    },
+                )
+            }
+        }
+    }
+
     fun onBackupN8nData() {
-        if (_uiState.value.isBackingUp) return
+        if (_uiState.value.isBackingUp || _uiState.value.isImporting) return
         viewModelScope.launch {
             _uiState.update { it.copy(isBackingUp = true, backupError = null) }
             val result = runtimeRepository.backupN8nData()

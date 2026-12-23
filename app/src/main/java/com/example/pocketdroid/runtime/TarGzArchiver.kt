@@ -16,6 +16,8 @@ object TarGzArchiver {
         sourceDir: File,
         outputFile: File,
         excludeDirNames: Set<String> = emptySet(),
+        rootPrefix: String = "",
+        extraEntries: Map<String, ByteArray> = emptyMap(),
     ): Int {
         if (!sourceDir.exists() || !sourceDir.isDirectory) {
             throw IOException("Source directory does not exist: ${sourceDir.absolutePath}")
@@ -25,6 +27,7 @@ object TarGzArchiver {
             throw IOException("Failed to create backup directory: ${parentDir.absolutePath}")
         }
 
+        val cleanPrefix = rootPrefix.trim().trim('/').replace('\\', '/')
         val workDir = parentDir ?: sourceDir.parentFile ?: throw IOException("No writable parent directory for backup")
         val tempFile = File(workDir, "${outputFile.name}.tmp")
         val entrySnapshot = File(workDir, "${outputFile.name}.entry.tmp")
@@ -36,12 +39,37 @@ object TarGzArchiver {
                         TarArchiveOutputStream(gzip).use { tar ->
                             tar.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX)
                             tar.setBigNumberMode(TarArchiveOutputStream.BIGNUMBER_POSIX)
-                            entryCount = writeTree(
+
+                            for ((name, bytes) in extraEntries.entries.sortedBy { it.key }) {
+                                val normalizedName = name.trim().removePrefix("./").replace('\\', '/')
+                                val extraEntry = TarArchiveEntry(normalizedName).apply {
+                                    size = bytes.size.toLong()
+                                    mode = REGULAR_FILE_MODE
+                                    modTime = java.util.Date()
+                                }
+                                tar.putArchiveEntry(extraEntry)
+                                tar.write(bytes)
+                                tar.closeArchiveEntry()
+                                entryCount += 1
+                            }
+
+                            if (cleanPrefix.isNotEmpty()) {
+                                val prefixDirEntry = TarArchiveEntry("$cleanPrefix/").apply {
+                                    mode = DIR_MODE
+                                    modTime = java.util.Date(sourceDir.lastModified().coerceAtLeast(0L))
+                                }
+                                tar.putArchiveEntry(prefixDirEntry)
+                                tar.closeArchiveEntry()
+                                entryCount += 1
+                            }
+
+                            entryCount += writeTree(
                                 rootDir = sourceDir,
                                 current = sourceDir,
                                 tar = tar,
                                 entrySnapshot = entrySnapshot,
                                 excludeDirNames = excludeDirNames,
+                                rootPrefix = cleanPrefix,
                             )
                         }
                     }
@@ -69,13 +97,15 @@ object TarGzArchiver {
         tar: TarArchiveOutputStream,
         entrySnapshot: File,
         excludeDirNames: Set<String>,
+        rootPrefix: String,
     ): Int {
         val children = current.listFiles()?.sortedBy { it.name } ?: return 0
         var count = 0
         for (child in children) {
-            val relativePath = rootDir.toPath().relativize(child.toPath())
+            val rawRelative = rootDir.toPath().relativize(child.toPath())
                 .toString()
                 .replace(File.separatorChar, '/')
+            val relativePath = if (rootPrefix.isEmpty()) rawRelative else "$rootPrefix/$rawRelative"
             val path = child.toPath()
             when {
                 Files.isSymbolicLink(path) -> {
@@ -104,6 +134,7 @@ object TarGzArchiver {
                         tar = tar,
                         entrySnapshot = entrySnapshot,
                         excludeDirNames = excludeDirNames,
+                        rootPrefix = rootPrefix,
                     )
                 }
                 child.isFile -> {

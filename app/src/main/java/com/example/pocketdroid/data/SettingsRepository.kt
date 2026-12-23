@@ -48,6 +48,27 @@ class SettingsRepository(
         _settings.value = readCurrentSettings()
     }
 
+    suspend fun readOperations(enabledModules: Map<String, Boolean>): BackupOperations = withContext(Dispatchers.IO) {
+        BackupOperations(
+            startOnBoot = preferences.startOnBoot,
+            onlyWhileCharging = preferences.onlyWhileCharging,
+            nodeMaxOldSpaceMb = preferences.nodeMaxOldSpaceMb,
+            allowLanAccess = preferences.allowLanAccess,
+            webhookBaseUrl = preferences.webhookBaseUrl,
+            enabledModules = enabledModules,
+        )
+    }
+
+    suspend fun applyOperations(operations: BackupOperations) = withContext(Dispatchers.IO) {
+        preferences.startOnBoot = operations.startOnBoot
+        preferences.onlyWhileCharging = operations.onlyWhileCharging
+        preferences.nodeMaxOldSpaceMb = operations.nodeMaxOldSpaceMb.coerceIn(256, 4096)
+        preferences.allowLanAccess = operations.allowLanAccess
+        preferences.webhookBaseUrl = operations.webhookBaseUrl.trim()
+        _settings.value = readCurrentSettings()
+        supervisorRepository.reloadConfig()
+    }
+
     private fun readCurrentSettings(): AppSettings = AppSettings(
         startOnBoot = preferences.startOnBoot,
         onlyWhileCharging = preferences.onlyWhileCharging,
