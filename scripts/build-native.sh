@@ -57,6 +57,7 @@ echo "==> [1/4] Building libandroid-shmem.so (v0.7)"
 SHMEM_SRC="${ROOT_DIR}/third_party/libandroid-shmem"
 cp "${SHMEM_SRC}/shm.h" "${STAGE_INC}/sys/shm.h"
 "${CC}" -O2 -fPIC -std=c11 -Wall -Wextra ${REPRO_FLAGS} \
+  -D_PATH_TMP="\"/data/data/io.github.rithubaran1995_eng.pocketdroid/files/proot-tmp/\"" \
   -I"${SHMEM_SRC}" \
   -c "${SHMEM_SRC}/shmem.c" \
   -o "${BUILD_DIR}/shmem.o"
