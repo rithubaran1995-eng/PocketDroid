@@ -2,6 +2,9 @@ package com.example.pocketdroid.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.pocketdroid.CloudflareTunnelModule
+import com.example.pocketdroid.ModuleStatus
+import com.example.pocketdroid.SshTunnelModule
 import com.example.pocketdroid.data.ModuleInfo
 import com.example.pocketdroid.data.ModulesRepository
 import com.example.pocketdroid.data.SupervisorRepository
@@ -19,6 +22,17 @@ data class ModulesUiState(
     val errorMessage: String? = null,
     val userMessage: String? = null,
     val openUrlEvent: String? = null,
+    val copyTextEvent: String? = null,
+    val shareUrlEvent: String? = null,
+    val tunnelDialogOpen: Boolean = false,
+    val tunnelPortDraft: String = "5678",
+    val tunnelTokenDraft: String = "",
+    val tunnelHasSavedToken: Boolean = false,
+    val tunnelError: String? = null,
+    val sshDialogOpen: Boolean = false,
+    val sshProviderDraft: String = SshTunnelModule.PROVIDER_PINGGY,
+    val sshPortDraft: String = "5678",
+    val sshError: String? = null,
 )
 
 class ModulesViewModel(
@@ -95,8 +109,187 @@ class ModulesViewModel(
         _uiState.update { it.copy(openUrlEvent = DashboardViewModel.N8N_LOCAL_URL) }
     }
 
+    fun onOpenUrl(url: String) {
+        _uiState.update { it.copy(openUrlEvent = url) }
+    }
+
     fun onOpenUrlConsumed() {
         _uiState.update { it.copy(openUrlEvent = null) }
+    }
+
+    fun onCopyUrl(url: String) {
+        _uiState.update { it.copy(copyTextEvent = url) }
+    }
+
+    fun onCopyEventConsumed() {
+        _uiState.update { it.copy(copyTextEvent = null) }
+    }
+
+    fun onShareUrl(url: String) {
+        _uiState.update { it.copy(shareUrlEvent = url) }
+    }
+
+    fun onShareEventConsumed() {
+        _uiState.update { it.copy(shareUrlEvent = null) }
+    }
+
+    fun onOpenTunnelConfig() {
+        viewModelScope.launch {
+            val config = modulesRepository.getCloudflareConfig()
+            _uiState.update {
+                it.copy(
+                    tunnelDialogOpen = true,
+                    tunnelPortDraft = config.targetPort.toString(),
+                    tunnelTokenDraft = "",
+                    tunnelHasSavedToken = config.hasToken,
+                    tunnelError = null,
+                )
+            }
+        }
+    }
+
+    fun onTunnelPortDraftChanged(draft: String) {
+        _uiState.update {
+            it.copy(
+                tunnelPortDraft = draft,
+                tunnelError = CloudflareTunnelModule.validateTargetPort(draft)
+                    ?: CloudflareTunnelModule.validateToken(it.tunnelTokenDraft),
+            )
+        }
+    }
+
+    fun onTunnelTokenDraftChanged(draft: String) {
+        _uiState.update {
+            it.copy(
+                tunnelTokenDraft = draft,
+                tunnelError = CloudflareTunnelModule.validateTargetPort(it.tunnelPortDraft)
+                    ?: CloudflareTunnelModule.validateToken(draft),
+            )
+        }
+    }
+
+    fun onSaveTunnelConfig() {
+        val state = _uiState.value
+        val portError = CloudflareTunnelModule.validateTargetPort(state.tunnelPortDraft)
+        val tokenError = CloudflareTunnelModule.validateToken(state.tunnelTokenDraft)
+        val error = portError ?: tokenError
+        if (error != null) {
+            _uiState.update { it.copy(tunnelError = error) }
+            return
+        }
+        val port = state.tunnelPortDraft.trim().toInt()
+        val tokenInput = state.tunnelTokenDraft.trim()
+        val newToken = tokenInput.ifEmpty { null }
+        val tunnelActive = state.modules.any {
+            it.id == CloudflareTunnelModule.MODULE_ID &&
+                (it.status == ModuleStatus.RUNNING || it.status == ModuleStatus.STARTING)
+        }
+        viewModelScope.launch {
+            modulesRepository.saveCloudflareConfig(targetPort = port, newToken = newToken)
+            _uiState.update {
+                it.copy(
+                    tunnelDialogOpen = false,
+                    tunnelTokenDraft = "",
+                    tunnelError = null,
+                    userMessage = if (tunnelActive) {
+                        "Tunnel settings saved. Restart Cloudflare Tunnel to apply."
+                    } else {
+                        "Tunnel settings saved"
+                    },
+                )
+            }
+        }
+    }
+
+    fun onClearTunnelToken() {
+        viewModelScope.launch {
+            modulesRepository.clearCloudflareToken()
+            _uiState.update {
+                it.copy(
+                    tunnelTokenDraft = "",
+                    tunnelHasSavedToken = false,
+                    tunnelError = null,
+                    userMessage = "Cleared saved token (Quick Tunnel mode)",
+                )
+            }
+        }
+    }
+
+    fun onDismissTunnelDialog() {
+        _uiState.update {
+            it.copy(
+                tunnelDialogOpen = false,
+                tunnelTokenDraft = "",
+                tunnelError = null,
+            )
+        }
+    }
+
+    fun onOpenSshConfig() {
+        viewModelScope.launch {
+            val config = modulesRepository.getSshTunnelConfig()
+            _uiState.update {
+                it.copy(
+                    sshDialogOpen = true,
+                    sshProviderDraft = config.provider,
+                    sshPortDraft = config.targetPort.toString(),
+                    sshError = null,
+                )
+            }
+        }
+    }
+
+    fun onSshProviderSelected(provider: String) {
+        _uiState.update {
+            it.copy(sshProviderDraft = SshTunnelModule.normalizeProvider(provider))
+        }
+    }
+
+    fun onSshPortDraftChanged(draft: String) {
+        _uiState.update {
+            it.copy(
+                sshPortDraft = draft,
+                sshError = SshTunnelModule.validateTargetPort(draft),
+            )
+        }
+    }
+
+    fun onSaveSshConfig() {
+        val state = _uiState.value
+        val error = SshTunnelModule.validateTargetPort(state.sshPortDraft)
+        if (error != null) {
+            _uiState.update { it.copy(sshError = error) }
+            return
+        }
+        val port = state.sshPortDraft.trim().toInt()
+        val provider = state.sshProviderDraft
+        val active = state.modules.any {
+            it.id == SshTunnelModule.MODULE_ID &&
+                (it.status == ModuleStatus.RUNNING || it.status == ModuleStatus.STARTING)
+        }
+        viewModelScope.launch {
+            modulesRepository.saveSshTunnelConfig(provider = provider, targetPort = port)
+            _uiState.update {
+                it.copy(
+                    sshDialogOpen = false,
+                    sshError = null,
+                    userMessage = if (active) {
+                        "SSH tunnel settings saved. Restart SSH Tunnel to apply."
+                    } else {
+                        "SSH tunnel settings saved"
+                    },
+                )
+            }
+        }
+    }
+
+    fun onDismissSshDialog() {
+        _uiState.update {
+            it.copy(
+                sshDialogOpen = false,
+                sshError = null,
+            )
+        }
     }
 
     fun onMessageConsumed() {

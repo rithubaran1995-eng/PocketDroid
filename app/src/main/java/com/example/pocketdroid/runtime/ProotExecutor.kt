@@ -46,6 +46,7 @@ class ProotExecutor(
         shellCommand: String,
         workDir: String = DEFAULT_WORK_DIR,
         extraEnv: Map<String, String> = emptyMap(),
+        onOutputLine: ((String) -> Unit)? = null,
     ): Process {
         ensureReadyOrThrow()
         val process = createProcessBuilder(shellCommand, workDir, extraEnv).start()
@@ -55,6 +56,7 @@ class ProotExecutor(
                     lines.forEach { line ->
                         Log.d(tag, line)
                         LogStore.append(tag, line, LogStore.Level.INFO)
+                        onOutputLine?.invoke(line)
                     }
                 }
             } catch (e: IOException) {

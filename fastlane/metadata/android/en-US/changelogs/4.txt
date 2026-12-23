@@ -1,0 +1,5 @@
+Release v1.0.3:
+- Added optional SSH Tunnel module (zero-account HTTPS via Alpine openssh-client ~2 MB) supporting pinggy.io (default, port 443) and localhost.run (with live rotated URL tracking).
+- Added optional Cloudflare Tunnel module (cloudflared-linux-arm64) supporting Quick Tunnel and Named Tunnel tokens stored in a protected 0600 file (--token-file).
+- Fixed SupervisorService bug where manually stopping an auto-start-enabled module triggered a false failure warning and immediate restart.
+- Added Open, Copy, and Share controls for active tunnel URLs plus per-module configuration dialogs on the Modules screen.

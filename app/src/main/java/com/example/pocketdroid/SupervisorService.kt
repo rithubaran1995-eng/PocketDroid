@@ -45,6 +45,8 @@ class SupervisorService : Service() {
     private var isStarted: Boolean = false
     private val watchStates = mutableMapOf<String, ModuleWatchState>()
     private val startedModuleIds = ConcurrentHashMap.newKeySet<String>()
+    private val manuallyStartedIds = ConcurrentHashMap.newKeySet<String>()
+    private val manuallyStoppedIds = ConcurrentHashMap.newKeySet<String>()
 
     private val powerReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -151,6 +153,8 @@ class SupervisorService : Service() {
         stopStartedModules()
         releaseLocks()
         watchStates.clear()
+        manuallyStartedIds.clear()
+        manuallyStoppedIds.clear()
 
         super.onDestroy()
     }
@@ -160,6 +164,15 @@ class SupervisorService : Service() {
     private fun handleAction(intent: Intent?) {
         when (intent?.action) {
             ACTION_RELOAD_CONFIG -> {
+                val toggledModuleId = intent.getStringExtra(EXTRA_MODULE_ID)
+                if (toggledModuleId != null) {
+                    if (ModuleRegistry.isEnabled(toggledModuleId)) {
+                        manuallyStoppedIds.remove(toggledModuleId)
+                    } else {
+                        manuallyStartedIds.remove(toggledModuleId)
+                        manuallyStoppedIds.remove(toggledModuleId)
+                    }
+                }
                 logInfo("Reloading supervisor config")
                 watchdogHandler?.post { reconcileModules() }
             }
@@ -167,6 +180,8 @@ class SupervisorService : Service() {
                 val moduleId = intent.getStringExtra(EXTRA_MODULE_ID) ?: return
                 watchdogHandler?.post {
                     val module = ModuleRegistry.findById(moduleId) ?: return@post
+                    manuallyStoppedIds.remove(moduleId)
+                    manuallyStartedIds.add(moduleId)
                     manualRestartOrStart(module, forceStopFirst = false)
                 }
             }
@@ -174,6 +189,8 @@ class SupervisorService : Service() {
                 val moduleId = intent.getStringExtra(EXTRA_MODULE_ID) ?: return
                 watchdogHandler?.post {
                     val module = ModuleRegistry.findById(moduleId) ?: return@post
+                    manuallyStoppedIds.remove(moduleId)
+                    manuallyStartedIds.add(moduleId)
                     manualRestartOrStart(module, forceStopFirst = true)
                 }
             }
@@ -181,6 +198,8 @@ class SupervisorService : Service() {
                 val moduleId = intent.getStringExtra(EXTRA_MODULE_ID) ?: return
                 watchdogHandler?.post {
                     val module = ModuleRegistry.findById(moduleId) ?: return@post
+                    manuallyStartedIds.remove(moduleId)
+                    manuallyStoppedIds.add(moduleId)
                     stopSingleModule(module)
                 }
             }
@@ -205,6 +224,7 @@ class SupervisorService : Service() {
 
     private fun startEnabledModules() {
         for (module in ModuleRegistry.getEnabledModules()) {
+            if (module.id in manuallyStoppedIds) continue
             val state = watchStates[module.id]
             if (state?.crashLoopFailed == true) continue
             startSingleModule(module)
@@ -280,16 +300,19 @@ class SupervisorService : Service() {
             return
         }
 
-        // Stop any previously started modules that are now disabled.
+        // Stop any previously started modules that are now disabled (unless started manually).
         val enabledIds = ModuleRegistry.getEnabledModules().map { it.id }.toSet()
         for (startedId in startedModuleIds.toList()) {
-            if (startedId !in enabledIds) {
+            if (startedId !in enabledIds && startedId !in manuallyStartedIds) {
                 ModuleRegistry.findById(startedId)?.let { stopSingleModule(it) }
             }
         }
 
         val now = SystemClock.elapsedRealtime()
-        for (module in ModuleRegistry.getEnabledModules()) {
+        val managedModules = ModuleRegistry.modules.filter {
+            (it.id in enabledIds || it.id in manuallyStartedIds) && it.id !in manuallyStoppedIds
+        }
+        for (module in managedModules) {
             if (!module.isInstalled()) continue
 
             val state = watchStates.getOrPut(module.id) { ModuleWatchState(startRequestedAtMs = now) }
@@ -314,7 +337,7 @@ class SupervisorService : Service() {
 
                 if (healthy) {
                     if (!state.healthyOnce) {
-                        logInfo("Module ${module.id} passed HTTP health check and is now Running")
+                        logInfo("Module ${module.id} passed health check and is now Running")
                     }
                     state.healthyOnce = true
                     state.unhealthySinceMs = 0L

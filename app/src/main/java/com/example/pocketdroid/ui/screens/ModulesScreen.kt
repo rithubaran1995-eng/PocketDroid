@@ -1,32 +1,54 @@
 package com.example.pocketdroid.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Stop
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.pocketdroid.CloudflareTunnelModule
 import com.example.pocketdroid.ModuleStatus
 import com.example.pocketdroid.N8nModule
+import com.example.pocketdroid.SshTunnelModule
 import com.example.pocketdroid.data.ModuleInfo
 import com.example.pocketdroid.ui.components.BadgeTone
 import com.example.pocketdroid.ui.components.EmptyStateCard
@@ -37,6 +59,7 @@ import com.example.pocketdroid.ui.components.OutlinedActionButton
 import com.example.pocketdroid.ui.components.SectionCard
 import com.example.pocketdroid.ui.components.StatusBadge
 import com.example.pocketdroid.ui.components.TonalActionButton
+import com.example.pocketdroid.ui.theme.MonospaceBodyStyle
 import com.example.pocketdroid.ui.theme.PocketDroidTheme
 import com.example.pocketdroid.ui.viewmodel.ModulesUiState
 import com.example.pocketdroid.ui.viewmodel.ModulesViewModel
@@ -62,6 +85,24 @@ fun ModulesRoute(
         viewModel.onOpenUrlConsumed()
     }
 
+    LaunchedEffect(uiState.copyTextEvent) {
+        val text = uiState.copyTextEvent ?: return@LaunchedEffect
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        clipboard.setPrimaryClip(ClipData.newPlainText("Tunnel URL", text))
+        onShowMessage("URL copied to clipboard")
+        viewModel.onCopyEventConsumed()
+    }
+
+    LaunchedEffect(uiState.shareUrlEvent) {
+        val url = uiState.shareUrlEvent ?: return@LaunchedEffect
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, url)
+        }
+        context.startActivity(Intent.createChooser(shareIntent, "Share tunnel URL"))
+        viewModel.onShareEventConsumed()
+    }
+
     ModulesContent(
         uiState = uiState,
         onToggleEnabled = viewModel::onToggleEnabled,
@@ -70,6 +111,20 @@ fun ModulesRoute(
         onRestartModule = viewModel::onRestartModule,
         onStopModule = viewModel::onStopModule,
         onOpenN8n = viewModel::onOpenN8n,
+        onOpenUrl = viewModel::onOpenUrl,
+        onCopyUrl = viewModel::onCopyUrl,
+        onShareUrl = viewModel::onShareUrl,
+        onOpenTunnelConfig = viewModel::onOpenTunnelConfig,
+        onTunnelPortDraftChanged = viewModel::onTunnelPortDraftChanged,
+        onTunnelTokenDraftChanged = viewModel::onTunnelTokenDraftChanged,
+        onSaveTunnelConfig = viewModel::onSaveTunnelConfig,
+        onClearTunnelToken = viewModel::onClearTunnelToken,
+        onDismissTunnelDialog = viewModel::onDismissTunnelDialog,
+        onOpenSshConfig = viewModel::onOpenSshConfig,
+        onSshProviderSelected = viewModel::onSshProviderSelected,
+        onSshPortDraftChanged = viewModel::onSshPortDraftChanged,
+        onSaveSshConfig = viewModel::onSaveSshConfig,
+        onDismissSshDialog = viewModel::onDismissSshDialog,
         onDismissError = viewModel::onErrorDismissed,
         modifier = modifier,
     )
@@ -86,6 +141,20 @@ fun ModulesContent(
     modifier: Modifier = Modifier,
     onRestartModule: (String) -> Unit = {},
     onOpenN8n: () -> Unit = {},
+    onOpenUrl: (String) -> Unit = {},
+    onCopyUrl: (String) -> Unit = {},
+    onShareUrl: (String) -> Unit = {},
+    onOpenTunnelConfig: () -> Unit = {},
+    onTunnelPortDraftChanged: (String) -> Unit = {},
+    onTunnelTokenDraftChanged: (String) -> Unit = {},
+    onSaveTunnelConfig: () -> Unit = {},
+    onClearTunnelToken: () -> Unit = {},
+    onDismissTunnelDialog: () -> Unit = {},
+    onOpenSshConfig: () -> Unit = {},
+    onSshProviderSelected: (String) -> Unit = {},
+    onSshPortDraftChanged: (String) -> Unit = {},
+    onSaveSshConfig: () -> Unit = {},
+    onDismissSshDialog: () -> Unit = {},
 ) {
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -126,10 +195,143 @@ fun ModulesContent(
                         onRestart = { onRestartModule(module.id) },
                         onStop = { onStopModule(module.id) },
                         onOpenN8n = onOpenN8n,
+                        onOpenUrl = onOpenUrl,
+                        onCopyUrl = onCopyUrl,
+                        onShareUrl = onShareUrl,
+                        onConfigure = when (module.id) {
+                            CloudflareTunnelModule.MODULE_ID -> onOpenTunnelConfig
+                            SshTunnelModule.MODULE_ID -> onOpenSshConfig
+                            else -> null
+                        },
                     )
                 }
             }
         }
+    }
+
+    if (uiState.tunnelDialogOpen) {
+        AlertDialog(
+            onDismissRequest = onDismissTunnelDialog,
+            title = { Text(text = "Configure Cloudflare Tunnel") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = "Leave the token empty for a free Quick Tunnel (*.trycloudflare.com). Paste a Cloudflare Zero Trust token to run a persistent Named Tunnel (stored in a protected 0600 file inside Alpine).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = uiState.tunnelPortDraft,
+                        onValueChange = onTunnelPortDraftChanged,
+                        label = { Text(text = "Local target port") },
+                        placeholder = { Text(text = "5678") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = uiState.tunnelTokenDraft,
+                        onValueChange = onTunnelTokenDraftChanged,
+                        label = {
+                            Text(
+                                text = if (uiState.tunnelHasSavedToken) {
+                                    "Replace tunnel token (optional)"
+                                } else {
+                                    "Named tunnel token (optional)"
+                                },
+                            )
+                        },
+                        supportingText = {
+                            Text(
+                                text = when {
+                                    uiState.tunnelError != null -> uiState.tunnelError
+                                    uiState.tunnelHasSavedToken -> "A token is currently saved. Leave blank to keep it, or tap Clear token for Quick Tunnel."
+                                    else -> "Optional. Quick Tunnel needs no Cloudflare account."
+                                },
+                            )
+                        },
+                        isError = uiState.tunnelError != null,
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (uiState.tunnelHasSavedToken) {
+                        TextButton(onClick = onClearTunnelToken) {
+                            Text(text = "Clear saved token (switch to Quick Tunnel)")
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = onSaveTunnelConfig,
+                    enabled = uiState.tunnelError == null,
+                ) {
+                    Text(text = "Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissTunnelDialog) {
+                    Text(text = "Cancel")
+                }
+            },
+        )
+    }
+
+    if (uiState.sshDialogOpen) {
+        AlertDialog(
+            onDismissRequest = onDismissSshDialog,
+            title = { Text(text = "Configure SSH Tunnel") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = "Choose a free zero-account HTTPS tunnel provider and the local port to expose.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = uiState.sshProviderDraft == SshTunnelModule.PROVIDER_LOCALHOST_RUN,
+                            onClick = { onSshProviderSelected(SshTunnelModule.PROVIDER_LOCALHOST_RUN) },
+                            label = { Text(text = "localhost.run") },
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        )
+                        FilterChip(
+                            selected = uiState.sshProviderDraft == SshTunnelModule.PROVIDER_PINGGY,
+                            onClick = { onSshProviderSelected(SshTunnelModule.PROVIDER_PINGGY) },
+                            label = { Text(text = "pinggy.io") },
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        )
+                    }
+                    OutlinedTextField(
+                        value = uiState.sshPortDraft,
+                        onValueChange = onSshPortDraftChanged,
+                        label = { Text(text = "Local target port") },
+                        placeholder = { Text(text = "5678") },
+                        supportingText = {
+                            Text(text = uiState.sshError ?: "Default n8n port is 5678.")
+                        },
+                        isError = uiState.sshError != null,
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = onSaveSshConfig,
+                    enabled = uiState.sshError == null,
+                ) {
+                    Text(text = "Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissSshDialog) {
+                    Text(text = "Cancel")
+                }
+            },
+        )
     }
 }
 
@@ -142,6 +344,10 @@ private fun ModuleCard(
     onRestart: () -> Unit,
     onStop: () -> Unit,
     onOpenN8n: () -> Unit,
+    onOpenUrl: (String) -> Unit,
+    onCopyUrl: (String) -> Unit,
+    onShareUrl: (String) -> Unit,
+    onConfigure: (() -> Unit)?,
 ) {
     val tone = when (module.status) {
         ModuleStatus.RUNNING -> BadgeTone.PRIMARY
@@ -161,11 +367,54 @@ private fun ModuleCard(
     ) {
         LabeledSwitchRow(
             title = "Auto-start with supervisor",
-            subtitle = "Port ${module.port}",
+            subtitle = module.statusDetail ?: "Port ${module.port}",
             checked = module.enabled,
             onCheckedChange = onToggleEnabled,
             switchContentDescription = "Enable ${module.displayName}",
         )
+
+        if (module.publicUrl != null) {
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SelectionContainer {
+                        Text(
+                            text = module.publicUrl,
+                            style = MonospaceBodyStyle,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedActionButton(
+                            text = "Copy",
+                            onClick = { onCopyUrl(module.publicUrl) },
+                            icon = Icons.Outlined.ContentCopy,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedActionButton(
+                            text = "Share",
+                            onClick = { onShareUrl(module.publicUrl) },
+                            icon = Icons.Outlined.Share,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Text(
+                        text = "Tip: For HTTPS n8n webhooks, copy this link into Settings → Address for webhook links.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                }
+            }
+        }
 
         if (module.status == ModuleStatus.INSTALLING) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
@@ -231,7 +480,14 @@ private fun ModuleCard(
                 )
             }
             ModuleStatus.RUNNING -> {
-                if (module.id == N8nModule.MODULE_ID && module.canOpen) {
+                if (module.publicUrl != null) {
+                    TonalActionButton(
+                        text = "Open tunnel URL",
+                        onClick = { onOpenUrl(module.publicUrl) },
+                        icon = Icons.Outlined.OpenInBrowser,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else if (module.id == N8nModule.MODULE_ID && module.canOpen) {
                     TonalActionButton(
                         text = "Open n8n (localhost:5678)",
                         onClick = onOpenN8n,
@@ -252,6 +508,15 @@ private fun ModuleCard(
                 }
             }
         }
+
+        if (onConfigure != null && module.status != ModuleStatus.INSTALLING) {
+            OutlinedActionButton(
+                text = "Configure tunnel",
+                onClick = onConfigure,
+                icon = Icons.Outlined.Tune,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
     }
 }
 
@@ -264,8 +529,17 @@ private fun ModulesPreview() {
                 isLoading = false,
                 modules = listOf(
                     ModuleInfo("n8n", "n8n", 5678, enabled = true, status = ModuleStatus.RUNNING, isInstalled = true),
+                    ModuleInfo(
+                        id = "cloudflared",
+                        displayName = "Cloudflare Tunnel",
+                        port = 5678,
+                        enabled = false,
+                        status = ModuleStatus.RUNNING,
+                        isInstalled = true,
+                        publicUrl = "https://amber-brook-42.trycloudflare.com",
+                        statusDetail = "Active (Quick tunnel → localhost:5678)",
+                    ),
                     ModuleInfo("failed", "Failed Demo", 9000, enabled = true, status = ModuleStatus.FAILED, isInstalled = true),
-                    ModuleInfo("pg", "PostgreSQL", 5432, enabled = false, status = ModuleStatus.NOT_INSTALLED, isInstalled = false),
                 ),
             ),
             onToggleEnabled = { _, _ -> },

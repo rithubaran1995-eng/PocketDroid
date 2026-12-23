@@ -31,6 +31,23 @@ class AppPreferences(context: Context) {
         get() = prefs.getString(KEY_WEBHOOK_BASE_URL, "") ?: ""
         set(value) = prefs.edit { putString(KEY_WEBHOOK_BASE_URL, value.trim()) }
 
+    var cloudflaredToken: String
+        get() = prefs.getString(KEY_CLOUDFLARED_TOKEN, "") ?: ""
+        set(value) = prefs.edit { putString(KEY_CLOUDFLARED_TOKEN, value.trim()) }
+
+    var cloudflaredTargetPort: Int
+        get() = prefs.getInt(KEY_CLOUDFLARED_TARGET_PORT, N8nModule.DEFAULT_PORT)
+        set(value) = prefs.edit { putInt(KEY_CLOUDFLARED_TARGET_PORT, value.coerceIn(1, 65535)) }
+
+    var sshTunnelProvider: String
+        get() = prefs.getString(KEY_SSH_TUNNEL_PROVIDER, SshTunnelModule.PROVIDER_PINGGY)
+            ?: SshTunnelModule.PROVIDER_PINGGY
+        set(value) = prefs.edit { putString(KEY_SSH_TUNNEL_PROVIDER, value) }
+
+    var sshTunnelTargetPort: Int
+        get() = prefs.getInt(KEY_SSH_TUNNEL_TARGET_PORT, N8nModule.DEFAULT_PORT)
+        set(value) = prefs.edit { putInt(KEY_SSH_TUNNEL_TARGET_PORT, value.coerceIn(1, 65535)) }
+
     var alpineVersion: String?
         get() = prefs.getString(KEY_ALPINE_VERSION, null)
         set(value) = prefs.edit {
@@ -54,6 +71,10 @@ class AppPreferences(context: Context) {
         private const val KEY_NODE_MAX_OLD_SPACE_MB = "node_max_old_space_mb"
         private const val KEY_ALLOW_LAN_ACCESS = "allow_lan_access"
         private const val KEY_WEBHOOK_BASE_URL = "webhook_base_url"
+        private const val KEY_CLOUDFLARED_TOKEN = "cloudflared_token"
+        private const val KEY_CLOUDFLARED_TARGET_PORT = "cloudflared_target_port"
+        private const val KEY_SSH_TUNNEL_PROVIDER = "ssh_tunnel_provider"
+        private const val KEY_SSH_TUNNEL_TARGET_PORT = "ssh_tunnel_target_port"
         private const val KEY_ALPINE_VERSION = "alpine_version"
         private const val KEY_MODULE_ENABLED_PREFIX = "module_enabled_"
         private const val DEFAULT_NODE_MAX_OLD_SPACE_MB = 1024

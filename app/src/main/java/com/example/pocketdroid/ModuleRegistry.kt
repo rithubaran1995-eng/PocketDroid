@@ -6,11 +6,15 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 object ModuleRegistry {
     private val moduleList = CopyOnWriteArrayList<Module>(
-        listOf(N8nModule())
+        listOf(
+            N8nModule(),
+            SshTunnelModule(),
+            CloudflareTunnelModule(),
+        )
     )
 
     private val enabledMap = ConcurrentHashMap<String, Boolean>().apply {
-        moduleList.forEach { put(it.id, true) }
+        moduleList.forEach { put(it.id, it.defaultEnabled) }
     }
 
     @Volatile
@@ -29,7 +33,7 @@ object ModuleRegistry {
         preferences = prefs
         for (module in moduleList) {
             module.init(resolvedContext)
-            enabledMap[module.id] = prefs.isModuleEnabled(module.id, default = true)
+            enabledMap[module.id] = prefs.isModuleEnabled(module.id, default = module.defaultEnabled)
         }
     }
 

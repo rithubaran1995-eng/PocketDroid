@@ -23,10 +23,13 @@ class SupervisorRepository(
         appContext.stopService(Intent(appContext, SupervisorService::class.java))
     }
 
-    fun reloadConfig() {
+    fun reloadConfig(toggledModuleId: String? = null) {
         if (!SupervisorService.isRunning.value) return
         val intent = Intent(appContext, SupervisorService::class.java).apply {
             action = SupervisorService.ACTION_RELOAD_CONFIG
+            if (toggledModuleId != null) {
+                putExtra(SupervisorService.EXTRA_MODULE_ID, toggledModuleId)
+            }
         }
         appContext.startService(intent)
     }

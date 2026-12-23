@@ -1,7 +1,10 @@
 package com.example.pocketdroid.data
 
+import com.example.pocketdroid.AppPreferences
 import com.example.pocketdroid.ModuleRegistry
 import com.example.pocketdroid.ModuleStatus
+import com.example.pocketdroid.N8nModule
+import com.example.pocketdroid.SshTunnelModule
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -16,10 +19,23 @@ data class ModuleInfo(
     val status: ModuleStatus,
     val isInstalled: Boolean = status != ModuleStatus.NOT_INSTALLED,
     val canOpen: Boolean = status == ModuleStatus.RUNNING,
+    val publicUrl: String? = null,
+    val statusDetail: String? = null,
+)
+
+data class CloudflareTunnelConfig(
+    val targetPort: Int = N8nModule.DEFAULT_PORT,
+    val hasToken: Boolean = false,
+)
+
+data class SshTunnelConfig(
+    val provider: String = SshTunnelModule.PROVIDER_PINGGY,
+    val targetPort: Int = N8nModule.DEFAULT_PORT,
 )
 
 class ModulesRepository(
     private val supervisorRepository: SupervisorRepository,
+    private val preferences: AppPreferences? = null,
 ) {
     private val _modules = MutableStateFlow<List<ModuleInfo>>(emptyList())
     val modules: StateFlow<List<ModuleInfo>> = _modules.asStateFlow()
@@ -34,6 +50,8 @@ class ModulesRepository(
                 status = module.status(),
                 isInstalled = module.isInstalled(),
                 canOpen = module.canOpenInBrowser(),
+                publicUrl = module.publicUrl,
+                statusDetail = module.statusDetail,
             )
         }
         _modules.value = snapshot
@@ -43,8 +61,51 @@ class ModulesRepository(
     suspend fun setModuleEnabled(moduleId: String, enabled: Boolean) {
         withContext(Dispatchers.IO) {
             ModuleRegistry.setEnabled(moduleId, enabled)
-            supervisorRepository.reloadConfig()
+            supervisorRepository.reloadConfig(toggledModuleId = moduleId)
         }
+        refreshModules()
+    }
+
+    suspend fun getCloudflareConfig(): CloudflareTunnelConfig = withContext(Dispatchers.IO) {
+        CloudflareTunnelConfig(
+            targetPort = preferences?.cloudflaredTargetPort ?: N8nModule.DEFAULT_PORT,
+            hasToken = preferences?.cloudflaredToken?.isNotBlank() == true,
+        )
+    }
+
+    suspend fun saveCloudflareConfig(
+        targetPort: Int,
+        newToken: String?,
+    ) = withContext(Dispatchers.IO) {
+        val prefs = preferences ?: return@withContext
+        prefs.cloudflaredTargetPort = targetPort.coerceIn(1, 65535)
+        if (newToken != null) {
+            prefs.cloudflaredToken = newToken.trim()
+        }
+        refreshModules()
+    }
+
+    suspend fun clearCloudflareToken() = withContext(Dispatchers.IO) {
+        preferences?.cloudflaredToken = ""
+        refreshModules()
+    }
+
+    suspend fun getSshTunnelConfig(): SshTunnelConfig = withContext(Dispatchers.IO) {
+        SshTunnelConfig(
+            provider = SshTunnelModule.normalizeProvider(
+                preferences?.sshTunnelProvider ?: SshTunnelModule.PROVIDER_PINGGY
+            ),
+            targetPort = preferences?.sshTunnelTargetPort ?: N8nModule.DEFAULT_PORT,
+        )
+    }
+
+    suspend fun saveSshTunnelConfig(
+        provider: String,
+        targetPort: Int,
+    ) = withContext(Dispatchers.IO) {
+        val prefs = preferences ?: return@withContext
+        prefs.sshTunnelProvider = SshTunnelModule.normalizeProvider(provider)
+        prefs.sshTunnelTargetPort = targetPort.coerceIn(1, 65535)
         refreshModules()
     }
 

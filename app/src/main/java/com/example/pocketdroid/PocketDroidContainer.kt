@@ -23,7 +23,7 @@ class PocketDroidContainer(context: Context) {
     private val alpineDiagnostics = AlpineDiagnostics(appContext, prootExecutor)
 
     val supervisorRepository = SupervisorRepository(appContext)
-    val modulesRepository = ModulesRepository(supervisorRepository)
+    val modulesRepository = ModulesRepository(supervisorRepository, preferences)
     val settingsRepository = SettingsRepository(preferences, supervisorRepository)
     val runtimeRepository = RuntimeRepository(
         context = appContext,
