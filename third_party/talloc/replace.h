@@ -49,4 +49,12 @@
 #define ZERO_STRUCT(x) memset((char *)&(x), 0, sizeof(x))
 #endif
 
+#ifndef memset_explicit
+static inline void *memset_explicit(void *s, int c, size_t n) {
+    memset(s, c, n);
+    __asm__ __volatile__("" : : "r"(s) : "memory");
+    return s;
+}
+#endif
+
 #endif /* POCKETDROID_TALLOC_REPLACE_H */
