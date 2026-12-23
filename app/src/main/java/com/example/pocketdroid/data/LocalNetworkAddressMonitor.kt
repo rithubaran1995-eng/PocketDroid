@@ -9,6 +9,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import java.net.Inet4Address
 import java.net.NetworkInterface
@@ -64,7 +66,7 @@ class LocalNetworkAddressMonitor(
                 runCatching { cm.unregisterNetworkCallback(callback) }
             }
         }
-    }
+    }.flowOn(Dispatchers.IO).distinctUntilChanged()
 
     private fun readSystemAddresses(): List<LocalNetworkAddress> {
         val raw = mutableListOf<Pair<String, String>>()

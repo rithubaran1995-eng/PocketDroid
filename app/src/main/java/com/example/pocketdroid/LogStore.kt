@@ -51,7 +51,7 @@ object LogStore {
             buffer.toList()
         }
         _entries.value = snapshot
-        fileLogger?.append(timestampMs, tag, level, message)
+        fileLogger?.enqueue(timestampMs, tag, level, message)
     }
 
     fun clear() {

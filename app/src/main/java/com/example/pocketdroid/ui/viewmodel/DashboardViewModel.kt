@@ -17,11 +17,13 @@ import com.example.pocketdroid.data.StorageStats
 import com.example.pocketdroid.data.SupervisorRepository
 import com.example.pocketdroid.data.SystemMonitor
 import com.example.pocketdroid.runtime.AlpineInstaller
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class DashboardUiState(
     val isLoading: Boolean = true,
@@ -94,12 +96,20 @@ class DashboardViewModel(
         }
         viewModelScope.launch {
             modulesRepository.modules.collect { modules ->
-                _uiState.update { it.copy(modules = modules) }
+                _uiState.update { current ->
+                    if (current.modules == modules) current else current.copy(modules = modules)
+                }
             }
         }
         viewModelScope.launch {
             settingsRepository.settings.collect { settings ->
-                _uiState.update { it.copy(allowLanAccess = settings.allowLanAccess) }
+                _uiState.update { current ->
+                    if (current.allowLanAccess == settings.allowLanAccess) {
+                        current
+                    } else {
+                        current.copy(allowLanAccess = settings.allowLanAccess)
+                    }
+                }
             }
         }
         refreshAll()
@@ -153,19 +163,26 @@ class DashboardViewModel(
 
     suspend fun refreshStatusTick() {
         modulesRepository.refreshModules()
-        _uiState.update {
-            it.copy(batteryOptExempt = supervisorRepository.isIgnoringBatteryOptimizations())
+        val exempt = withContext(Dispatchers.IO) {
+            supervisorRepository.isIgnoringBatteryOptimizations()
+        }
+        _uiState.update { current ->
+            if (current.batteryOptExempt == exempt) current else current.copy(batteryOptExempt = exempt)
         }
     }
 
     suspend fun refreshLocalAddresses() {
         val addresses = localNetworkAddressMonitor.readAddresses()
-        _uiState.update { it.copy(localAddresses = addresses) }
+        _uiState.update { current ->
+            if (current.localAddresses == addresses) current else current.copy(localAddresses = addresses)
+        }
     }
 
     suspend fun observeLocalAddresses() {
         localNetworkAddressMonitor.observeChanges().collect { addresses ->
-            _uiState.update { it.copy(localAddresses = addresses) }
+            _uiState.update { current ->
+                if (current.localAddresses == addresses) current else current.copy(localAddresses = addresses)
+            }
         }
     }
 

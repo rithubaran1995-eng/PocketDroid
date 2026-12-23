@@ -247,7 +247,16 @@ class N8nModule : Module {
         healthTracker.reset()
         lastHealthError = null
         if (result.stopped) {
-            LogStore.append(TAG, "n8n stopped cleanly (port $port free)", LogStore.Level.INFO)
+            val portBusy = isPortInUse(LOCAL_HOST, port)
+            if (portBusy) {
+                LogStore.append(
+                    TAG,
+                    "No managed n8n process running, but port $port is still in use by another process",
+                    LogStore.Level.WARN,
+                )
+            } else {
+                LogStore.append(TAG, "n8n stopped cleanly (port $port free)", LogStore.Level.INFO)
+            }
         } else {
             val message = "n8n did not stop cleanly: ${result.error ?: "unknown error"}"
             failedReason = message

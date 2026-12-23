@@ -6,6 +6,7 @@ import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.Executors
 
 class RotatingFileLogger(
     private val logDir: File,
@@ -15,9 +16,20 @@ class RotatingFileLogger(
 ) {
     private val lock = Any()
     private val formatter = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
+    private val writeExecutor by lazy {
+        Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "PocketDroid-FileLogger").apply { isDaemon = true }
+        }
+    }
 
     val activeFile: File
         get() = File(logDir, baseFileName)
+
+    fun enqueue(timestampMs: Long, tag: String, level: LogStore.Level, message: String) {
+        writeExecutor.execute {
+            append(timestampMs, tag, level, message)
+        }
+    }
 
     fun append(timestampMs: Long, tag: String, level: LogStore.Level, message: String) {
         val line = synchronized(lock) {

@@ -209,6 +209,7 @@ class SystemMonitor(
     }
 
     companion object {
+    private val WHITESPACE_REGEX = Regex("\\s+")
         private const val DEFAULT_CLK_TCK = 100L
 
         internal fun computeRamStats(totalBytes: Long, availableBytes: Long): RamStats? {
@@ -242,7 +243,7 @@ class SystemMonitor(
         internal fun parseProcSelfStatTicks(statLine: String): Long? {
             val closeParenIndex = statLine.lastIndexOf(')')
             if (closeParenIndex == -1 || closeParenIndex + 2 >= statLine.length) return null
-            val rest = statLine.substring(closeParenIndex + 2).trim().split(Regex("\\s+"))
+            val rest = statLine.substring(closeParenIndex + 2).trim().split(WHITESPACE_REGEX)
             // After comm (field 2), index 0 is field 3 (state), so utime (14) = 11, stime (15) = 12.
             if (rest.size <= 12) return null
             val utime = rest[11].toLongOrNull() ?: return null

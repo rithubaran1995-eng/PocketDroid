@@ -30,9 +30,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -103,7 +105,11 @@ fun LocalNetworkCard(
             }
             else -> {
                 val primaryUrl = LocalNetworkAddressMonitor.buildLocalUrl(primary.ip, port)
-                val qrBitmap = remember(primaryUrl) { generateQrBitmap(primaryUrl, QR_PIXEL_SIZE) }
+                val qrBitmap by produceState<Bitmap?>(initialValue = null, primaryUrl) {
+                    value = withContext(Dispatchers.Default) {
+                        generateQrBitmap(primaryUrl, QR_PIXEL_SIZE)
+                    }
+                }
 
                 SelectionContainer {
                     Text(
@@ -118,7 +124,8 @@ fun LocalNetworkCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
 
-                if (qrBitmap != null) {
+                val resolvedQr = qrBitmap
+                if (resolvedQr != null) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -131,7 +138,7 @@ fun LocalNetworkCard(
                                 .padding(12.dp),
                         ) {
                             Image(
-                                bitmap = qrBitmap.asImageBitmap(),
+                                bitmap = resolvedQr.asImageBitmap(),
                                 contentDescription = "QR code for $primaryUrl",
                                 filterQuality = FilterQuality.None,
                                 modifier = Modifier

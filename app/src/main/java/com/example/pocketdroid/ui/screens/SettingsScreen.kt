@@ -4,13 +4,17 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -22,21 +26,29 @@ import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.BatterySaver
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Restore
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.pocketdroid.data.BackupBundle
+import com.example.pocketdroid.data.BackupFormat
 import com.example.pocketdroid.data.RuntimePathsInfo
 import com.example.pocketdroid.ui.components.BadgeTone
 import com.example.pocketdroid.ui.components.ErrorBanner
@@ -59,6 +71,22 @@ fun SettingsRoute(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/gzip"),
+    ) { uri ->
+        if (uri != null) {
+            viewModel.onExportBackupToUri(uri)
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            viewModel.onImportBackupUriSelected(uri)
+        }
+    }
 
     LaunchedEffect(uiState.requestBatterySettingsEvent) {
         if (uiState.requestBatterySettingsEvent) {
@@ -91,7 +119,22 @@ fun SettingsRoute(
         onClearWebhookUrl = viewModel::onClearWebhookUrl,
         onRestartN8n = viewModel::onRestartN8n,
         onNodeHeapChanged = viewModel::onNodeHeapChanged,
-        onBackupN8nData = viewModel::onBackupN8nData,
+        onBackupN8nData = { exportBackupLauncher.launch(BackupBundle.buildBackupFileName()) },
+        onImportBackup = {
+            importBackupLauncher.launch(
+                arrayOf(
+                    "application/gzip",
+                    "application/x-gzip",
+                    "application/x-compressed-tar",
+                    "application/octet-stream",
+                    "*/*",
+                )
+            )
+        },
+        onRestoreDataToggle = viewModel::onRestoreDataToggle,
+        onRestoreOperationsToggle = viewModel::onRestoreOperationsToggle,
+        onConfirmImport = viewModel::onConfirmImport,
+        onCancelImport = viewModel::onCancelImport,
         onDismissBackupError = viewModel::onBackupErrorDismissed,
         onRequestBatterySettings = viewModel::onRequestBatterySettings,
         onCopyAdbCommand = viewModel::onCopyAdbCommand,
@@ -114,6 +157,11 @@ fun SettingsContent(
     onClearWebhookUrl: () -> Unit = {},
     onRestartN8n: () -> Unit = {},
     onBackupN8nData: () -> Unit = {},
+    onImportBackup: () -> Unit = {},
+    onRestoreDataToggle: (Boolean) -> Unit = {},
+    onRestoreOperationsToggle: (Boolean) -> Unit = {},
+    onConfirmImport: () -> Unit = {},
+    onCancelImport: () -> Unit = {},
     onDismissBackupError: () -> Unit = {},
 ) {
     LazyColumn(
@@ -251,9 +299,9 @@ fun SettingsContent(
         }
 
         item(key = "backup") {
-            SectionCard(title = "n8n Data Backup") {
+            SectionCard(title = "Backup & Import (Data + Operations)") {
                 Text(
-                    text = "Exports /root/.n8n (workflows, credentials, and SQLite database) as a .tar.gz archive in this app's external backups folder.",
+                    text = "Saves n8n data (/root/.n8n, excluding .cache) and Pocket Droid operations/settings (boot, charging, heap, LAN, webhook URL, enabled modules) to a folder you choose on this device so backups survive uninstalls.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -263,19 +311,26 @@ fun SettingsContent(
                         onDismiss = onDismissBackupError,
                     )
                 }
-                if (uiState.isBackingUp) {
+                if (uiState.isBackingUp || uiState.isImporting) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
                 TonalActionButton(
-                    text = if (uiState.isBackingUp) "Backing up…" else "Backup n8n data",
+                    text = if (uiState.isBackingUp) "Exporting backup…" else "Backup data & operations",
                     onClick = onBackupN8nData,
-                    enabled = !uiState.isBackingUp,
+                    enabled = !uiState.isBackingUp && !uiState.isImporting,
                     icon = Icons.Outlined.Backup,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedActionButton(
+                    text = if (uiState.isImporting) "Importing backup…" else "Import backup",
+                    onClick = onImportBackup,
+                    enabled = !uiState.isBackingUp && !uiState.isImporting,
+                    icon = Icons.Outlined.Restore,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 if (uiState.lastBackupPath != null) {
                     Text(
-                        text = "Last backup saved to:",
+                        text = "Last backup saved:",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -286,6 +341,13 @@ fun SettingsContent(
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                     }
+                }
+                if (uiState.lastRestoreSummary != null) {
+                    Text(
+                        text = uiState.lastRestoreSummary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
                 }
             }
         }
@@ -350,6 +412,116 @@ fun SettingsContent(
                 }
             }
         }
+    }
+
+    val pending = uiState.pendingImport
+    if (pending != null) {
+        val formatLabel = when (pending.format) {
+            BackupFormat.FULL_BUNDLE -> "Full Pocket Droid backup"
+            BackupFormat.LEGACY_N8N_ONLY,
+            BackupFormat.LEGACY_ROOT_CONTENTS -> "Legacy n8n data backup"
+        }
+        AlertDialog(
+            onDismissRequest = onCancelImport,
+            title = { Text(text = "Import backup?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "${pending.fileName}\n$formatLabel • ${(pending.archiveSizeBytes / 1024L).coerceAtLeast(1L)} KB",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    if (pending.createdAtIso != null) {
+                        Text(
+                            text = "Created: ${pending.createdAtIso}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (pending.n8nVersion != null || pending.alpineVersion != null) {
+                        Text(
+                            text = listOfNotNull(
+                                pending.n8nVersion?.let { "n8n $it" },
+                                pending.alpineVersion?.let { "Alpine $it" },
+                            ).joinToString(" • "),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .toggleable(
+                                value = uiState.restoreDataChecked && pending.hasN8nData,
+                                enabled = pending.hasN8nData,
+                                role = Role.Checkbox,
+                                onValueChange = onRestoreDataToggle,
+                            ),
+                    ) {
+                        Checkbox(
+                            checked = uiState.restoreDataChecked && pending.hasN8nData,
+                            onCheckedChange = null,
+                            enabled = pending.hasN8nData,
+                        )
+                        Text(
+                            text = if (pending.hasN8nData) "Restore n8n data" else "No n8n data in archive",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(start = 12.dp),
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .toggleable(
+                                value = uiState.restoreOperationsChecked && pending.hasOperations,
+                                enabled = pending.hasOperations,
+                                role = Role.Checkbox,
+                                onValueChange = onRestoreOperationsToggle,
+                            ),
+                    ) {
+                        Checkbox(
+                            checked = uiState.restoreOperationsChecked && pending.hasOperations,
+                            onCheckedChange = null,
+                            enabled = pending.hasOperations,
+                        )
+                        Text(
+                            text = if (pending.hasOperations) "Restore operations & settings" else "No operations/settings in archive",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(start = 12.dp),
+                        )
+                    }
+                    if (pending.operationSummary != null && uiState.restoreOperationsChecked) {
+                        Text(
+                            text = pending.operationSummary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Text(
+                        text = "Stop the server before restoring n8n data. Previous data is kept at root/.n8n.pre-restore-bak.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = onConfirmImport,
+                    enabled = (uiState.restoreDataChecked && pending.hasN8nData) ||
+                        (uiState.restoreOperationsChecked && pending.hasOperations),
+                ) {
+                    Text(text = "Restore")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onCancelImport) {
+                    Text(text = "Cancel")
+                }
+            },
+        )
     }
 }
 
