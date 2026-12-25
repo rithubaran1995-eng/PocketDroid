@@ -1,0 +1,3 @@
+Release v1.0.9:
+- Fixed Files tab showing "Server Files Not Ready" when opened right after fresh Guided Setup completes (now refreshes automatically when entering the Files tab).
+- Companion runtime bundle fix (runtime-alpine-3.23.8-n8n-2.50.16): anchored GNU tar excludes during export so nested node_modules/tmp/* files are preserved, and added a post-archive n8n /healthz smoke test in CI.

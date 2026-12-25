@@ -158,8 +158,9 @@ jobs:
           docker export -o "${RAW_TAR}" "${CONTAINER_ID}"
           docker rm -f "${CONTAINER_ID}" || true
 
-          # Extract with GNU tar excluding virtual mounts, temp files, docker marker, and device nodes.
-          sudo tar -xf "${RAW_TAR}" -C rootfs-export \
+          # Extract with GNU tar using --anchored so excludes match ONLY at the archive root
+          # (prevents stripping nested node_modules/tmp/*, */dev/*, */proc/*, */sys/*).
+          sudo tar --anchored -xf "${RAW_TAR}" -C rootfs-export \
             --exclude='./dev/*' \
             --exclude='./proc/*' \
             --exclude='./sys/*' \
@@ -173,9 +174,10 @@ jobs:
             --exclude='root/.n8n/.n8n' \
             --exclude='./root/.n8n/.n8n'
 
-          # Double-check zero secrets/DBs and zero special device nodes/FIFOs exist before packing.
+          # Double-check zero secrets/DBs, zero special device nodes/FIFOs, and required nested modules exist.
           sudo test ! -e rootfs-export/root/.n8n/.n8n/config
           sudo test ! -e rootfs-export/root/.n8n/.n8n/database.sqlite
+          sudo test -f rootfs-export/usr/local/lib/node_modules/n8n/node_modules/tmp/package.json
           sudo find rootfs-export \( -type b -o -type c -o -type p -o -type s \) -delete
           sudo mkdir -p rootfs-export/dev/shm rootfs-export/proc rootfs-export/sys rootfs-export/tmp rootfs-export/etc rootfs-export/root/.n8n/.cache/v8-compile-cache rootfs-export/root/.n8n-files
           printf 'options timeout:3 attempts:2\nnameserver 8.8.8.8\nnameserver 1.1.1.1\nnameserver 8.8.4.4\n' | sudo tee rootfs-export/etc/resolv.conf > /dev/null
@@ -186,6 +188,45 @@ jobs:
           else
             sudo tar --numeric-owner -cf - -C rootfs-export . | gzip -9 > "dist/${ARCHIVE_NAME}"
           fi
+
+          echo "=== FINAL ARCHIVE END-TO-END SMOKE TEST ==="
+          docker import --platform linux/arm64 "dist/${ARCHIVE_NAME}" pocketdroid-runtime-verify:local
+          docker run --rm --platform linux/arm64 pocketdroid-runtime-verify:local /bin/sh -ec '
+            set -eu
+            node -e "require(\"/usr/local/lib/node_modules/n8n/node_modules/tmp\")"
+            export HOME=/root
+            export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+            export N8N_USER_FOLDER=/tmp/n8n-smoke
+            export N8N_PORT=5678
+            export N8N_PYTHON_ENABLED=false
+            export N8N_DISABLED_MODULES=mcp
+            export N8N_VERIFIED_PACKAGES_ENABLED=false
+            export N8N_TEMPLATES_ENABLED=false
+            export N8N_DIAGNOSTICS_ENABLED=false
+            mkdir -p "$N8N_USER_FOLDER"
+            n8n start > /tmp/n8n-smoke.log 2>&1 &
+            PID=$!
+            cleanup() { kill "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true; }
+            trap cleanup EXIT
+            i=0
+            while [ "$i" -lt 60 ]; do
+              if ! kill -0 "$PID" 2>/dev/null; then
+                echo "n8n exited unexpectedly:"
+                cat /tmp/n8n-smoke.log
+                exit 1
+              fi
+              if node -e "fetch(\"http://127.0.0.1:5678/healthz\").then(r=>process.exit(r.status===200?0:1)).catch(()=>process.exit(1))"; then
+                echo "Verified n8n /healthz returned HTTP 200 in ${i}s"
+                exit 0
+              fi
+              i=$((i + 1))
+              sleep 1
+            done
+            echo "Timed out waiting for n8n /healthz:"
+            cat /tmp/n8n-smoke.log
+            exit 1
+          '
+          docker rmi pocketdroid-runtime-verify:local || true
 
           (cd dist && sha256sum "${ARCHIVE_NAME}" > "${ARCHIVE_NAME}.sha256")
           ARCHIVE_SHA256="$(awk '{print $1}' "dist/${ARCHIVE_NAME}.sha256")"

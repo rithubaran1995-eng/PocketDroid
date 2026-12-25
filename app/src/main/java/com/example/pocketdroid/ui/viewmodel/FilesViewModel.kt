@@ -106,6 +106,17 @@ class FilesViewModel(
         loadDirectory(_uiState.value.currentPath)
     }
 
+    fun refreshIfNotReady() {
+        if (!_uiState.value.isRootfsReady) {
+            val startPath = if (_uiState.value.developerMode) {
+                EverydayPresentation.MY_FOLDER_PATH
+            } else {
+                EverydayPresentation.WORKFLOW_FILES_PATH
+            }
+            loadDirectory(startPath, fallbackToMyFolder = !_uiState.value.developerMode)
+        }
+    }
+
     fun loadDirectory(alpinePath: String, fallbackToMyFolder: Boolean = false) {
         viewModelScope.launch {
             val ready = filesRepository.isRootfsReady()

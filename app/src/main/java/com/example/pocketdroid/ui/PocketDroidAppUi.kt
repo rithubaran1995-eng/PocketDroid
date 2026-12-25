@@ -29,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -403,6 +404,9 @@ private fun PocketDroidNavHost(
             )
         }
         composable<FilesRoute> {
+            LaunchedEffect(Unit) {
+                filesViewModel.refreshIfNotReady()
+            }
             FilesRoute(
                 viewModel = filesViewModel,
                 onOpenInShell = onOpenPathInShell,
