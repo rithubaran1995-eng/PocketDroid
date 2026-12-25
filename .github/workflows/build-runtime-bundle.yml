@@ -63,9 +63,7 @@ jobs:
           ENV HOME=/root \
               PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
               NODE_COMPILE_CACHE=/root/.n8n/.cache/v8-compile-cache
-          RUN printf 'options timeout:3 attempts:2\nnameserver 8.8.8.8\nnameserver 1.1.1.1\nnameserver 8.8.4.4\n' > /etc/resolv.conf \
-              && printf '127.0.0.1 localhost\n::1 localhost\n' > /etc/hosts \
-              && apk add --no-cache nodejs npm \
+          RUN apk add --no-cache nodejs npm \
               && npm install -g "n8n@${N8N_VERSION}" --no-audit --no-fund \
               && npm cache clean --force \
               && mkdir -p /root/.n8n /root/.n8n-files /root/.n8n/.cache/v8-compile-cache \
@@ -131,7 +129,9 @@ jobs:
           sudo test ! -e rootfs-export/root/.n8n/.n8n/config
           sudo test ! -e rootfs-export/root/.n8n/.n8n/database.sqlite
           sudo find rootfs-export \( -type b -o -type c -o -type p -o -type s \) -delete
-          sudo mkdir -p rootfs-export/dev/shm rootfs-export/proc rootfs-export/sys rootfs-export/tmp rootfs-export/root/.n8n/.cache/v8-compile-cache rootfs-export/root/.n8n-files
+          sudo mkdir -p rootfs-export/dev/shm rootfs-export/proc rootfs-export/sys rootfs-export/tmp rootfs-export/etc rootfs-export/root/.n8n/.cache/v8-compile-cache rootfs-export/root/.n8n-files
+          printf 'options timeout:3 attempts:2\nnameserver 8.8.8.8\nnameserver 1.1.1.1\nnameserver 8.8.4.4\n' | sudo tee rootfs-export/etc/resolv.conf > /dev/null
+          printf '127.0.0.1 localhost\n::1 localhost\n' | sudo tee rootfs-export/etc/hosts > /dev/null
 
           if command -v pigz >/dev/null 2>&1; then
             sudo tar --numeric-owner -cf - -C rootfs-export . | pigz -9 > "dist/${ARCHIVE_NAME}"
