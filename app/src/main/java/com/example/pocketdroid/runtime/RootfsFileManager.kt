@@ -1,0 +1,437 @@
+package com.example.pocketdroid.runtime
+
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.nio.file.Files
+
+data class RootfsEntry(
+    val name: String,
+    val alpinePath: String,
+    val isDirectory: Boolean,
+    val isSymlink: Boolean,
+    val symlinkTarget: String?,
+    val sizeBytes: Long,
+    val lastModifiedMs: Long,
+)
+
+class LargeOrBinaryFileException(
+    val alpinePath: String,
+    val sizeBytes: Long,
+    val isBinary: Boolean,
+    message: String,
+) : IOException(message)
+
+interface LinkProbe {
+    fun readLinkTarget(file: File): String?
+}
+
+object NioLinkProbe : LinkProbe {
+    override fun readLinkTarget(file: File): String? {
+        return try {
+            val path = file.toPath()
+            if (Files.isSymbolicLink(path)) {
+                Files.readSymbolicLink(path).toString()
+            } else {
+                null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+}
+
+class RootfsFileManager(
+    val rootfsDir: File,
+    private val linkProbe: LinkProbe = NioLinkProbe,
+) {
+    private val rootCanonical: File by lazy { rootfsDir.canonicalFile }
+    private val rootCanonicalPrefix: String by lazy {
+        val path = rootCanonical.path
+        if (path.endsWith(File.separator)) path else "$path${File.separator}"
+    }
+
+    fun normalizeAlpinePath(rawPath: String): String {
+        val trimmed = rawPath.trim().replace('\\', '/')
+        if (trimmed.isEmpty() || trimmed == "/") return "/"
+        val withLeadingSlash = if (trimmed.startsWith('/')) trimmed else "/$trimmed"
+        val collapsed = withLeadingSlash.replace(MULTI_SLASH_REGEX, "/")
+        return if (collapsed.length > 1) collapsed.trimEnd('/') else "/"
+    }
+
+    fun parentAlpinePath(alpinePath: String): String {
+        val normalized = normalizeAlpinePath(alpinePath)
+        if (normalized == "/") return "/"
+        val idx = normalized.lastIndexOf('/')
+        return if (idx <= 0) "/" else normalized.substring(0, idx)
+    }
+
+    fun joinAlpinePath(parentAlpinePath: String, name: String): String {
+        val parent = normalizeAlpinePath(parentAlpinePath)
+        return if (parent == "/") "/$name" else "$parent/$name"
+    }
+
+    fun toAlpinePath(hostFile: File): String {
+        val canonical = hostFile.canonicalFile
+        val path = canonical.path
+        if (path == rootCanonical.path) return "/"
+        if (!path.startsWith(rootCanonicalPrefix)) {
+            throw SecurityException("Path escapes Alpine rootfs jail: $path")
+        }
+        val rel = path.removePrefix(rootCanonicalPrefix).replace(File.separatorChar, '/')
+        return "/$rel"
+    }
+
+    /**
+     * Resolves an Alpine path to a host [File], strictly rejecting `..` segments
+     * and any canonical path (including symlink targets) outside [rootfsDir].
+     */
+    fun resolveSafe(alpinePath: String): File {
+        val normalized = normalizeAlpinePath(alpinePath)
+        assertNoParentTraversal(normalized)
+        val candidate = if (normalized == "/") {
+            rootCanonical
+        } else {
+            File(rootCanonical, normalized.removePrefix("/"))
+        }
+        val canonical = candidate.canonicalFile
+        assertWithinJail(canonical)
+        return canonical
+    }
+
+    /**
+     * Resolves a direct child path inside [parentAlpinePath] without following a leaf symlink.
+     * The parent directory itself is still strictly jailed inside [rootfsDir].
+     */
+    private fun resolveSafeNoFollowLeaf(alpinePath: String): File {
+        val normalized = normalizeAlpinePath(alpinePath)
+        assertNoParentTraversal(normalized)
+        if (normalized == "/") return rootCanonical
+        val parentPath = parentAlpinePath(normalized)
+        val leafName = normalized.substringAfterLast('/')
+        validateSingleName(leafName)
+        val parentHost = resolveSafe(parentPath)
+        return File(parentHost, leafName)
+    }
+
+    fun listDirectory(
+        alpinePath: String,
+        showHidden: Boolean = true,
+    ): Result<List<RootfsEntry>> = runCatching {
+        val normalized = normalizeAlpinePath(alpinePath)
+        val dir = resolveSafe(normalized)
+        if (!dir.exists()) {
+            throw IOException("Directory does not exist: $normalized")
+        }
+        if (!dir.isDirectory) {
+            throw IOException("Not a directory: $normalized")
+        }
+        val children = dir.listFiles() ?: throw IOException("Unable to read directory: $normalized")
+        children
+            .asSequence()
+            .filter { showHidden || !it.name.startsWith('.') }
+            .map { child ->
+                val symlinkTarget = linkProbe.readLinkTarget(child)
+                val isSymlink = symlinkTarget != null
+                val isDir = if (isSymlink) false else child.isDirectory
+                val childAlpinePath = joinAlpinePath(normalized, child.name)
+                RootfsEntry(
+                    name = child.name,
+                    alpinePath = childAlpinePath,
+                    isDirectory = isDir,
+                    isSymlink = isSymlink,
+                    symlinkTarget = symlinkTarget,
+                    sizeBytes = if (isDir || isSymlink) 0L else child.length(),
+                    lastModifiedMs = child.lastModified(),
+                )
+            }
+            .sortedWith(ENTRY_COMPARATOR)
+            .toList()
+    }
+
+    fun createDirectory(
+        parentAlpinePath: String,
+        name: String,
+    ): Result<String> = runCatching {
+        val trimmed = name.trim()
+        validateSingleName(trimmed)
+        val parentHost = resolveSafe(parentAlpinePath)
+        if (!parentHost.isDirectory) {
+            throw IOException("Parent is not a directory: $parentAlpinePath")
+        }
+        val target = File(parentHost, trimmed)
+        assertWithinJail(target.canonicalFile)
+        if (target.exists() || linkProbe.readLinkTarget(target) != null) {
+            throw IOException("An item named '$trimmed' already exists.")
+        }
+        if (!target.mkdir()) {
+            throw IOException("Failed to create folder '$trimmed'.")
+        }
+        joinAlpinePath(parentAlpinePath, trimmed)
+    }
+
+    fun createFile(
+        parentAlpinePath: String,
+        name: String,
+    ): Result<String> = runCatching {
+        val trimmed = name.trim()
+        validateSingleName(trimmed)
+        val parentHost = resolveSafe(parentAlpinePath)
+        if (!parentHost.isDirectory) {
+            throw IOException("Parent is not a directory: $parentAlpinePath")
+        }
+        val target = File(parentHost, trimmed)
+        assertWithinJail(target.canonicalFile)
+        if (target.exists() || linkProbe.readLinkTarget(target) != null) {
+            throw IOException("An item named '$trimmed' already exists.")
+        }
+        if (!target.createNewFile()) {
+            throw IOException("Failed to create file '$trimmed'.")
+        }
+        joinAlpinePath(parentAlpinePath, trimmed)
+    }
+
+    fun rename(
+        alpinePath: String,
+        newName: String,
+    ): Result<String> = runCatching {
+        val normalized = normalizeAlpinePath(alpinePath)
+        if (normalized == "/") {
+            throw IOException("Cannot rename the root directory '/'.")
+        }
+        val trimmed = newName.trim()
+        validateSingleName(trimmed)
+        val source = resolveSafeNoFollowLeaf(normalized)
+        if (!source.exists() && linkProbe.readLinkTarget(source) == null) {
+            throw IOException("Item does not exist: $normalized")
+        }
+        val parentDir = source.parentFile ?: throw IOException("No parent directory for $normalized")
+        assertWithinJail(parentDir.canonicalFile)
+        val target = File(parentDir, trimmed)
+        if (target.exists() || linkProbe.readLinkTarget(target) != null) {
+            throw IOException("An item named '$trimmed' already exists.")
+        }
+        if (!source.renameTo(target)) {
+            throw IOException("Failed to rename '${source.name}' to '$trimmed'.")
+        }
+        joinAlpinePath(parentAlpinePath(normalized), trimmed)
+    }
+
+    fun delete(alpinePath: String): Result<Unit> = runCatching {
+        val normalized = normalizeAlpinePath(alpinePath)
+        if (normalized == "/") {
+            throw SecurityException("Refusing to delete the Alpine root directory '/'.")
+        }
+        val target = resolveSafeNoFollowLeaf(normalized)
+        if (!target.exists() && linkProbe.readLinkTarget(target) == null) {
+            throw IOException("Item does not exist: $normalized")
+        }
+        deleteRecursivelyNoFollow(target)
+    }
+
+    private fun deleteRecursivelyNoFollow(file: File) {
+        // Never follow symlinks during recursive delete — unlink the symlink itself.
+        if (linkProbe.readLinkTarget(file) != null) {
+            if (!file.delete()) {
+                throw IOException("Failed to unlink symlink '${file.name}'.")
+            }
+            return
+        }
+        if (file.isDirectory) {
+            val children = file.listFiles() ?: throw IOException("Unable to list '${file.name}'.")
+            for (child in children) {
+                deleteRecursivelyNoFollow(child)
+            }
+        }
+        if (!file.delete()) {
+            throw IOException("Failed to delete '${file.name}'.")
+        }
+    }
+
+    fun readTextFile(alpinePath: String): Result<String> = runCatching {
+        val normalized = normalizeAlpinePath(alpinePath)
+        val file = resolveSafe(normalized)
+        if (!file.exists()) {
+            throw IOException("File does not exist: $normalized")
+        }
+        if (file.isDirectory) {
+            throw IOException("Cannot open directory as text: $normalized")
+        }
+        val size = file.length()
+        if (size > MAX_TEXT_FILE_BYTES) {
+            throw LargeOrBinaryFileException(
+                alpinePath = normalized,
+                sizeBytes = size,
+                isBinary = false,
+                message = "File is too large to edit (${formatFileSize(size)} > 512 KB). Export it to view on your phone.",
+            )
+        }
+        val bytes = file.readBytes()
+        if (bytes.any { it == 0.toByte() }) {
+            throw LargeOrBinaryFileException(
+                alpinePath = normalized,
+                sizeBytes = bytes.size.toLong(),
+                isBinary = true,
+                message = "Binary file detected (contains NUL bytes). Export it to open on your phone.",
+            )
+        }
+        String(bytes, Charsets.UTF_8)
+    }
+
+    fun writeTextFile(alpinePath: String, content: String): Result<Unit> = runCatching {
+        val normalized = normalizeAlpinePath(alpinePath)
+        val target = resolveSafe(normalized)
+        if (target.isDirectory) {
+            throw IOException("Cannot overwrite directory: $normalized")
+        }
+        val parent = target.parentFile ?: throw IOException("No parent directory for $normalized")
+        parent.mkdirs()
+
+        val existing = target.exists()
+        val existingPosixPerms = if (existing) {
+            runCatching { Files.getPosixFilePermissions(target.toPath()) }.getOrNull()
+        } else {
+            null
+        }
+        val wasExecutable = existing && target.canExecute()
+
+        val tempFile = File(parent, ".pd_tmp_${System.nanoTime()}_${target.name}")
+        try {
+            tempFile.writeText(content, Charsets.UTF_8)
+            applyPreservedPermissions(
+                file = tempFile,
+                posixPermissions = existingPosixPerms,
+                wasExecutable = wasExecutable,
+            )
+            if (!tempFile.renameTo(target)) {
+                // Fallback if rename fails on same filesystem.
+                target.writeText(content, Charsets.UTF_8)
+                applyPreservedPermissions(
+                    file = target,
+                    posixPermissions = existingPosixPerms,
+                    wasExecutable = wasExecutable,
+                )
+            }
+        } finally {
+            if (tempFile.exists()) {
+                tempFile.delete()
+            }
+        }
+    }
+
+    internal fun applyPreservedPermissions(
+        file: File,
+        posixPermissions: Set<java.nio.file.attribute.PosixFilePermission>?,
+        wasExecutable: Boolean,
+    ) {
+        if (posixPermissions != null) {
+            runCatching { Files.setPosixFilePermissions(file.toPath(), posixPermissions) }
+                .onSuccess { return }
+        }
+        if (wasExecutable) {
+            file.setExecutable(true, false)
+        }
+    }
+
+    fun importFromStream(
+        parentAlpinePath: String,
+        fileName: String,
+        input: InputStream,
+    ): Result<String> = runCatching {
+        val trimmed = fileName.trim()
+        validateSingleName(trimmed)
+        val parentHost = resolveSafe(parentAlpinePath)
+        if (!parentHost.isDirectory) {
+            throw IOException("Destination is not a directory: $parentAlpinePath")
+        }
+        val target = File(parentHost, trimmed)
+        assertWithinJail(target.canonicalFile)
+        val tempFile = File(parentHost, ".pd_import_${System.nanoTime()}")
+        try {
+            FileOutputStream(tempFile).use { out ->
+                input.copyTo(out, bufferSize = IO_BUFFER_SIZE)
+            }
+            if (!tempFile.renameTo(target)) {
+                FileInputStream(tempFile).use { src ->
+                    FileOutputStream(target).use { dst ->
+                        src.copyTo(dst, bufferSize = IO_BUFFER_SIZE)
+                    }
+                }
+            }
+        } finally {
+            if (tempFile.exists()) {
+                tempFile.delete()
+            }
+        }
+        joinAlpinePath(parentAlpinePath, trimmed)
+    }
+
+    fun exportToStream(
+        alpinePath: String,
+        output: OutputStream,
+    ): Result<Unit> = runCatching {
+        val normalized = normalizeAlpinePath(alpinePath)
+        val file = resolveSafe(normalized)
+        if (!file.exists()) {
+            throw IOException("File does not exist: $normalized")
+        }
+        if (file.isDirectory) {
+            throw IOException("Cannot export a directory directly: $normalized")
+        }
+        FileInputStream(file).use { input ->
+            input.copyTo(output, bufferSize = IO_BUFFER_SIZE)
+        }
+    }
+
+    private fun assertNoParentTraversal(normalizedPath: String) {
+        if (normalizedPath.split('/').any { it == ".." }) {
+            throw SecurityException("Blocked path traversal attempt: $normalizedPath")
+        }
+    }
+
+    private fun assertWithinJail(canonical: File) {
+        val path = canonical.path
+        if (path != rootCanonical.path && !path.startsWith(rootCanonicalPrefix)) {
+            throw SecurityException("Blocked path outside Alpine rootfs: $path")
+        }
+    }
+
+    private fun validateSingleName(name: String) {
+        if (name.isEmpty()) throw IllegalArgumentException("Name cannot be empty.")
+        if (name == "." || name == "..") {
+            throw SecurityException("Invalid name: '$name'.")
+        }
+        if (name.contains('/') || name.contains('\\') || name.contains('\u0000')) {
+            throw IllegalArgumentException("Name cannot contain slashes or NUL characters.")
+        }
+    }
+
+    companion object {
+        const val MAX_TEXT_FILE_BYTES = 512L * 1024L
+        private const val IO_BUFFER_SIZE = 16 * 1024
+        private val MULTI_SLASH_REGEX = Regex("/+")
+
+        val QUICK_JUMP_PATHS: List<String> = listOf(
+            "/root",
+            "/root/.n8n",
+            "/root/.n8n-files",
+            "/etc",
+            "/tmp",
+            "/",
+        )
+
+        val ENTRY_COMPARATOR: Comparator<RootfsEntry> =
+            compareByDescending<RootfsEntry> { it.isDirectory }
+                .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
+
+        fun formatFileSize(bytes: Long): String = when {
+            bytes < 1024L -> "$bytes B"
+            bytes < 1024L * 1024L -> "${"%.1f".format(bytes / 1024.0)} KB"
+            bytes < 1024L * 1024L * 1024L -> "${"%.1f".format(bytes / (1024.0 * 1024.0))} MB"
+            else -> "${"%.2f".format(bytes / (1024.0 * 1024.0 * 1024.0))} GB"
+        }
+    }
+}

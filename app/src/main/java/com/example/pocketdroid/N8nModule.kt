@@ -3,6 +3,7 @@ package com.example.pocketdroid
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
+import com.example.pocketdroid.runtime.AlpineInstaller
 import com.example.pocketdroid.runtime.ProcessManager
 import com.example.pocketdroid.runtime.ProotExecutor
 import com.example.pocketdroid.runtime.RuntimePaths
@@ -141,7 +142,9 @@ class N8nModule : Module {
             val nodeExit = runBlocking {
                 proot.execBlocking(
                     tag = TAG,
-                    shellCommand = INSTALL_NODE_COMMAND,
+                    shellCommand = buildInstallNodeCommand(),
+                    heartbeatIntervalMs = INSTALL_HEARTBEAT_INTERVAL_MS,
+                    heartbeatMessage = { sec -> "Still preparing Node.js/npm (${sec}s elapsed)…" },
                 )
             }
             if (nodeExit != 0) {
@@ -154,6 +157,8 @@ class N8nModule : Module {
                     tag = TAG,
                     shellCommand = INSTALL_N8N_COMMAND,
                     extraEnv = installEnv,
+                    heartbeatIntervalMs = INSTALL_HEARTBEAT_INTERVAL_MS,
+                    heartbeatMessage = { sec -> "Still installing n8n@${N8N_VERSION} (${sec}s elapsed)…" },
                 )
             }
             if (n8nExit != 0) {
@@ -235,6 +240,7 @@ class N8nModule : Module {
             val message = e.message ?: e::class.java.simpleName
             lastError = message
             failedReason = message
+            nonRetryableFailure = isFatalStartError(message)
             Log.e(TAG, "start() failed", e)
             LogStore.append(TAG, "Failed to start n8n: $message", LogStore.Level.ERROR)
         }
@@ -333,10 +339,45 @@ class N8nModule : Module {
         private const val N8N_BIN_REL_PATH = "usr/local/bin/n8n"
         private const val N8N_MARKER_REL_PATH = "root/.n8n/.pocketdroid_installed"
         const val N8N_VERSION = "2.50.16"
-        private const val INSTALL_NODE_COMMAND = "apk update && apk add --no-cache nodejs npm"
+        const val INSTALL_HEARTBEAT_INTERVAL_MS = 15_000L
+        const val NODE_COMPILE_CACHE_DIR = "/root/.n8n/.cache/v8-compile-cache"
+        const val FALLBACK_ALPINE_MIRROR_BASE =
+            "https://ftp.halifax.rwth-aachen.de/alpine/${AlpineInstaller.DEFAULT_ALPINE_BRANCH}"
         internal const val INSTALL_N8N_COMMAND =
-            "npm install -g n8n@$N8N_VERSION --no-audit --no-fund --fetch-retries=5 --fetch-retry-mintimeout=5000"
-        private const val START_COMMAND = "mkdir -p /root/.n8n && exec n8n start"
+            "npm install -g n8n@$N8N_VERSION --prefer-offline --no-audit --no-fund --loglevel=http --fetch-retries=5 --fetch-retry-mintimeout=5000 --fetch-retry-maxtimeout=30000 && npm cache clean --force"
+        internal const val START_COMMAND =
+            "mkdir -p /root/.n8n /root/.n8n-files /root/.n8n/.cache/v8-compile-cache && ([ -f /root/.n8n/.n8n/config ] && chmod 600 /root/.n8n/.n8n/config || true) && exec n8n start"
+
+        internal fun buildInstallNodeCommand(
+            resolvConfContent: String = AlpineInstaller.RESOLV_CONF_CONTENT,
+            fallbackMirrorBase: String = FALLBACK_ALPINE_MIRROR_BASE,
+        ): String {
+            val escapedResolv = resolvConfContent.replace("\n", "\\n")
+            return """
+                if command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then
+                  echo "Node.js and npm already installed; skipping apk step"
+                  exit 0
+                fi
+                printf '$escapedResolv' > /etc/resolv.conf
+                rm -rf /tmp/apk-dl && mkdir -p /tmp/apk-dl
+                if ! (apk update && apk fetch --recursive -o /tmp/apk-dl nodejs npm); then
+                  echo "Primary Alpine mirror failed; switching to $fallbackMirrorBase"
+                  printf '%s\n' \
+                    '$fallbackMirrorBase/main' \
+                    '$fallbackMirrorBase/community' \
+                    > /etc/apk/repositories
+                  rm -rf /tmp/apk-dl && mkdir -p /tmp/apk-dl
+                  if ! (apk update && apk fetch --recursive -o /tmp/apk-dl nodejs npm); then
+                    rm -rf /tmp/apk-dl
+                    exit 1
+                  fi
+                fi
+                apk add --no-cache /tmp/apk-dl/*.apk
+                status=${'$'}?
+                rm -rf /tmp/apk-dl
+                exit ${'$'}status
+            """.trimIndent()
+        }
 
         internal fun isPortInUse(
             host: String = LOCAL_HOST,
@@ -351,6 +392,11 @@ class N8nModule : Module {
             } catch (_: Exception) {
                 false
             }
+        }
+
+        internal fun isFatalStartError(message: String): Boolean {
+            return message.startsWith("Missing/invalid in ") ||
+                message.contains("Alpine rootfs is not installed", ignoreCase = true)
         }
 
         internal fun shouldReportHealthy(
@@ -408,13 +454,25 @@ class N8nModule : Module {
             put("N8N_PORT", port.toString())
             put("N8N_LISTEN_ADDRESS", if (allowLanAccess) "0.0.0.0" else "127.0.0.1")
             put("N8N_USER_FOLDER", "/root/.n8n")
+            put("N8N_RESTRICT_FILE_ACCESS_TO", "/root/.n8n-files")
             put("N8N_SECURE_COOKIE", "false")
             put("NODE_OPTIONS", "--max-old-space-size=${maxOldSpaceMb.coerceAtLeast(256)}")
-            put("EXECUTIONS_DATA_PRUNE", "true")
-            put("EXECUTIONS_DATA_MAX_AGE", "168")
+            put("NODE_COMPILE_CACHE", NODE_COMPILE_CACHE_DIR)
+            put("DB_SQLITE_POOL_SIZE", "4")
+            put("DB_SQLITE_VACUUM_ON_STARTUP", "false")
+            put("N8N_PYTHON_ENABLED", "false")
+            put("N8N_DISABLED_MODULES", "mcp")
+            put("N8N_VERIFIED_PACKAGES_ENABLED", "false")
+            put("N8N_TEMPLATES_ENABLED", "false")
             put("N8N_DIAGNOSTICS_ENABLED", "false")
             put("N8N_METRICS", "false")
-            put("DB_SQLITE_VACUUM_ON_STARTUP", "false")
+            put("EXECUTIONS_DATA_PRUNE", "true")
+            put("EXECUTIONS_DATA_MAX_AGE", "24")
+            put("EXECUTIONS_DATA_PRUNE_MAX_COUNT", "200")
+            put("EXECUTIONS_DATA_SAVE_ON_SUCCESS", "none")
+            put("EXECUTIONS_DATA_SAVE_ON_PROGRESS", "false")
+            put("EXECUTIONS_DATA_SAVE_ON_ERROR", "all")
+            put("N8N_GRACEFUL_SHUTDOWN_TIMEOUT", "15")
 
             val trimmedWebhookUrl = webhookBaseUrl.trim()
             if (trimmedWebhookUrl.isNotEmpty() &&

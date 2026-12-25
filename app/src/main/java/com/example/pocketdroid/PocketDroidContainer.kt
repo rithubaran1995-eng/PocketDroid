@@ -2,6 +2,7 @@ package com.example.pocketdroid
 
 import android.content.Context
 import com.example.pocketdroid.data.CliRepository
+import com.example.pocketdroid.data.FilesRepository
 import com.example.pocketdroid.data.LogsRepository
 import com.example.pocketdroid.data.ModulesRepository
 import com.example.pocketdroid.data.RuntimeRepository
@@ -34,6 +35,7 @@ class PocketDroidContainer(context: Context) {
         modulesRepository = modulesRepository,
     )
     val logsRepository = LogsRepository()
+    val filesRepository = FilesRepository(appContext, runtimePaths)
     val cliRepository = CliRepository(prootExecutor)
     val systemMonitor = SystemMonitor(appContext)
     val localNetworkAddressMonitor = com.example.pocketdroid.data.LocalNetworkAddressMonitor(appContext)

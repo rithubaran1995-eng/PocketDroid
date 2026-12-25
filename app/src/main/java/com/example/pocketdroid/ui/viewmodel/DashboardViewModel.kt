@@ -25,11 +25,29 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+sealed interface GuidedSetupState {
+    data object Idle : GuidedSetupState
+    data class PreparingSystem(
+        val stepLabel: String = "Step 1 of 2: Preparing system…",
+        val progressPercent: Int = -1,
+    ) : GuidedSetupState
+    data class InstallingN8n(
+        val stepLabel: String = "Step 2 of 2: Installing n8n…",
+    ) : GuidedSetupState
+    data object Completed : GuidedSetupState
+    data class Failed(
+        val stepLabel: String,
+        val message: String,
+    ) : GuidedSetupState
+}
+
 data class DashboardUiState(
     val isLoading: Boolean = true,
+    val developerMode: Boolean = false,
     val nativeBinariesReady: Boolean = false,
     val nativeSummary: String = "",
     val alpineState: AlpineInstaller.InstallState = AlpineInstaller.InstallState.Idle,
+    val guidedSetupState: GuidedSetupState = GuidedSetupState.Idle,
     val isRunningSmokeTest: Boolean = false,
     val supervisorRunning: Boolean = false,
     val batteryOptExempt: Boolean = false,
@@ -48,8 +66,30 @@ data class DashboardUiState(
     val shareLinkEvent: String? = null,
     val requestBatterySettingsEvent: Boolean = false,
 ) {
+    val isSystemReady: Boolean
+        get() = nativeBinariesReady && alpineState is AlpineInstaller.InstallState.Ready
+
+    val isN8nInstalled: Boolean
+        get() = modules.any { it.id == N8nModule.MODULE_ID && it.isInstalled }
+
+    val needsGuidedSetup: Boolean
+        get() = !isSystemReady || !isN8nInstalled
+
+    val isGuidedSetupRunning: Boolean
+        get() = guidedSetupState is GuidedSetupState.PreparingSystem ||
+            guidedSetupState is GuidedSetupState.InstallingN8n
+
     val isN8nRunning: Boolean
         get() = modules.any { it.id == N8nModule.MODULE_ID && it.status == ModuleStatus.RUNNING }
+
+    val isN8nStarting: Boolean
+        get() = modules.any { it.id == N8nModule.MODULE_ID && it.status == ModuleStatus.STARTING }
+
+    val isN8nFailed: Boolean
+        get() = modules.any {
+            it.id == N8nModule.MODULE_ID &&
+                (it.status == ModuleStatus.FAILED || it.status == ModuleStatus.ERROR)
+        }
 
     val n8nPort: Int
         get() = modules.firstOrNull { it.id == N8nModule.MODULE_ID }?.port ?: N8nModule.DEFAULT_PORT
@@ -85,7 +125,16 @@ class DashboardViewModel(
     init {
         viewModelScope.launch {
             runtimeRepository.alpineState.collect { alpineState ->
-                _uiState.update { it.copy(alpineState = alpineState) }
+                _uiState.update { current ->
+                    val updatedSetup = if (current.guidedSetupState is GuidedSetupState.PreparingSystem) {
+                        val progress = (alpineState as? AlpineInstaller.InstallState.Downloading)
+                            ?.progressPercent ?: -1
+                        GuidedSetupState.PreparingSystem(progressPercent = progress)
+                    } else {
+                        current.guidedSetupState
+                    }
+                    current.copy(alpineState = alpineState, guidedSetupState = updatedSetup)
+                }
             }
         }
         viewModelScope.launch {
@@ -104,10 +153,15 @@ class DashboardViewModel(
         viewModelScope.launch {
             settingsRepository.settings.collect { settings ->
                 _uiState.update { current ->
-                    if (current.allowLanAccess == settings.allowLanAccess) {
+                    if (current.allowLanAccess == settings.allowLanAccess &&
+                        current.developerMode == settings.developerMode
+                    ) {
                         current
                     } else {
-                        current.copy(allowLanAccess = settings.allowLanAccess)
+                        current.copy(
+                            allowLanAccess = settings.allowLanAccess,
+                            developerMode = settings.developerMode,
+                        )
                     }
                 }
             }
@@ -183,6 +237,66 @@ class DashboardViewModel(
             _uiState.update { current ->
                 if (current.localAddresses == addresses) current else current.copy(localAddresses = addresses)
             }
+        }
+    }
+
+    fun onRunGuidedSetup() {
+        if (_uiState.value.isGuidedSetupRunning || _uiState.value.isAlpineBusy) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(errorMessage = null) }
+            if (!_uiState.value.nativeBinariesReady) {
+                val msg = "This phone build is missing required server components. Reinstall the latest Pocket Droid release."
+                _uiState.update {
+                    it.copy(
+                        guidedSetupState = GuidedSetupState.Failed(
+                            stepLabel = "Step 1 of 2: Preparing system…",
+                            message = msg,
+                        ),
+                    )
+                }
+                return@launch
+            }
+            if (_uiState.value.alpineState !is AlpineInstaller.InstallState.Ready) {
+                _uiState.update { it.copy(guidedSetupState = GuidedSetupState.PreparingSystem()) }
+                val alpineResult = runtimeRepository.installAlpine()
+                if (alpineResult.isFailure) {
+                    val errMsg = alpineResult.exceptionOrNull()?.message ?: "Could not prepare system."
+                    _uiState.update {
+                        it.copy(
+                            guidedSetupState = GuidedSetupState.Failed(
+                                stepLabel = "Step 1 of 2: Preparing system…",
+                                message = errMsg,
+                            ),
+                        )
+                    }
+                    refreshAll()
+                    return@launch
+                }
+            }
+            if (!_uiState.value.isN8nInstalled) {
+                _uiState.update { it.copy(guidedSetupState = GuidedSetupState.InstallingN8n()) }
+                val n8nResult = modulesRepository.installModule(N8nModule.MODULE_ID)
+                if (n8nResult.isFailure) {
+                    val errMsg = n8nResult.exceptionOrNull()?.message ?: "Could not install n8n."
+                    _uiState.update {
+                        it.copy(
+                            guidedSetupState = GuidedSetupState.Failed(
+                                stepLabel = "Step 2 of 2: Installing n8n…",
+                                message = errMsg,
+                            ),
+                        )
+                    }
+                    refreshAll()
+                    return@launch
+                }
+            }
+            _uiState.update {
+                it.copy(
+                    guidedSetupState = GuidedSetupState.Completed,
+                    userMessage = "Your server is ready to start!",
+                )
+            }
+            refreshAll()
         }
     }
 

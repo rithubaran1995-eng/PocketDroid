@@ -63,6 +63,8 @@ fun LocalNetworkCard(
     onShareLink: (String) -> Unit,
     modifier: Modifier = Modifier,
     initialExpanded: Boolean = false,
+    developerMode: Boolean = false,
+    onOpenRemoteLinkApps: (() -> Unit)? = null,
 ) {
     var otherExpanded by rememberSaveable { mutableStateOf(initialExpanded) }
     val primary = addresses.firstOrNull()
@@ -91,7 +93,11 @@ fun LocalNetworkCard(
             }
             !allowLanAccess -> {
                 Text(
-                    text = "Local network access is turned off in Settings. n8n is listening only on 127.0.0.1:$port.",
+                    text = if (developerMode) {
+                        "Local network access is turned off in Settings. n8n is listening only on 127.0.0.1:$port."
+                    } else {
+                        "Only this phone can open your server right now. Turn on Wi-Fi sharing in Settings to connect other devices."
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -119,7 +125,11 @@ fun LocalNetworkCard(
                     )
                 }
                 Text(
-                    text = "${primary.type.label} (${primary.interfaceName})",
+                    text = if (developerMode) {
+                        "${primary.type.label} (${primary.interfaceName})"
+                    } else {
+                        primary.type.label
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -211,7 +221,11 @@ fun LocalNetworkCard(
                                             )
                                         }
                                         Text(
-                                            text = "${addr.type.label} (${addr.interfaceName})",
+                                            text = if (developerMode) {
+                                                "${addr.type.label} (${addr.interfaceName})"
+                                            } else {
+                                                addr.type.label
+                                            },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
@@ -253,6 +267,14 @@ fun LocalNetworkCard(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (onOpenRemoteLinkApps != null) {
+            TextButton(
+                onClick = onOpenRemoteLinkApps,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            ) {
+                Text(text = "Need access from outside your Wi-Fi? Try Instant Web Link")
+            }
+        }
     }
 }
 

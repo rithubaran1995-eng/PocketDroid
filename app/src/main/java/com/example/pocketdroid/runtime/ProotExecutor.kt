@@ -6,6 +6,8 @@ import com.example.pocketdroid.LogStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 
 class ProotExecutor(
@@ -29,16 +31,48 @@ class ProotExecutor(
         shellCommand: String,
         workDir: String = DEFAULT_WORK_DIR,
         extraEnv: Map<String, String> = emptyMap(),
+        heartbeatIntervalMs: Long = 0L,
+        heartbeatMessage: ((elapsedSec: Long) -> String)? = null,
     ): Int = withContext(Dispatchers.IO) {
         ensureReadyOrThrow()
         val process = createProcessBuilder(shellCommand, workDir, extraEnv).start()
-        process.inputStream.bufferedReader().useLines { lines ->
-            lines.forEach { line ->
-                Log.d(tag, line)
-                LogStore.append(tag, line, LogStore.Level.INFO)
+        val startedAtNanos = System.nanoTime()
+        val lastOutputAtNanos = AtomicLong(startedAtNanos)
+        val done = AtomicBoolean(false)
+        val heartbeatThread = if (heartbeatIntervalMs > 0L && heartbeatMessage != null) {
+            val intervalNanos = heartbeatIntervalMs * 1_000_000L
+            thread(name = "ProotHeartbeat-$tag", isDaemon = true) {
+                while (!done.get()) {
+                    try {
+                        Thread.sleep(minOf(heartbeatIntervalMs, 1_000L))
+                    } catch (_: InterruptedException) {
+                        break
+                    }
+                    if (done.get()) break
+                    val now = System.nanoTime()
+                    if (now - lastOutputAtNanos.get() >= intervalNanos) {
+                        lastOutputAtNanos.set(now)
+                        val elapsedSec = ((now - startedAtNanos) / 1_000_000_000L).coerceAtLeast(1L)
+                        LogStore.append(tag, heartbeatMessage(elapsedSec), LogStore.Level.INFO)
+                    }
+                }
             }
+        } else {
+            null
         }
-        process.waitFor()
+        try {
+            process.inputStream.bufferedReader().useLines { lines ->
+                lines.forEach { line ->
+                    lastOutputAtNanos.set(System.nanoTime())
+                    Log.d(tag, line)
+                    LogStore.append(tag, line, LogStore.Level.INFO)
+                }
+            }
+            process.waitFor()
+        } finally {
+            done.set(true)
+            heartbeatThread?.interrupt()
+        }
     }
 
     fun spawn(

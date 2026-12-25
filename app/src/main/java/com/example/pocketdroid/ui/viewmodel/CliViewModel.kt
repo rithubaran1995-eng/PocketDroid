@@ -14,7 +14,9 @@ data class CliUiState(
     val isConnected: Boolean = false,
     val isConnecting: Boolean = false,
     val isCommandRunning: Boolean = false,
+    val currentWorkingDir: String = CliRepository.DEFAULT_WORKING_DIR,
     val lastExitCode: Int? = null,
+    val lastDurationMs: Long? = null,
     val commandInput: String = "",
     val lines: List<CliLine> = emptyList(),
     val commandHistory: List<String> = emptyList(),
@@ -41,7 +43,9 @@ class CliViewModel(
                         isConnected = session.isConnected,
                         isConnecting = session.isConnecting,
                         isCommandRunning = session.isCommandRunning,
+                        currentWorkingDir = session.currentWorkingDir,
                         lastExitCode = session.lastExitCode,
+                        lastDurationMs = session.lastDurationMs,
                         lines = session.lines,
                         errorMessage = session.lastError ?: it.errorMessage,
                     )
@@ -91,6 +95,20 @@ class CliViewModel(
     fun onDisconnect() {
         viewModelScope.launch {
             cliRepository.disconnect()
+        }
+    }
+
+    fun openInDirectory(alpinePath: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(errorMessage = null) }
+            val result = cliRepository.setWorkingDirectory(alpinePath)
+            result.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        errorMessage = err.message ?: "Unable to switch directory to $alpinePath",
+                    )
+                }
+            }
         }
     }
 
@@ -150,9 +168,10 @@ class CliViewModel(
         val QUICK_COMMANDS: List<String> = listOf(
             "ls -la",
             "pwd",
-            "uname -a",
             "df -h",
+            "free -m",
             "ps",
+            "uname -a",
             "node -v",
             "n8n --version",
         )

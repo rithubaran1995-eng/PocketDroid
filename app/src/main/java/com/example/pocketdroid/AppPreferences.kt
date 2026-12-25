@@ -4,11 +4,14 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
 
-class AppPreferences(context: Context) {
-
-    private val prefs: SharedPreferences = context.applicationContext.getSharedPreferences(
-        PREFS_NAME,
-        Context.MODE_PRIVATE
+class AppPreferences internal constructor(
+    private val prefs: SharedPreferences,
+) {
+    constructor(context: Context) : this(
+        context.applicationContext.getSharedPreferences(
+            PREFS_NAME,
+            Context.MODE_PRIVATE
+        )
     )
 
     var startOnBoot: Boolean
@@ -48,6 +51,10 @@ class AppPreferences(context: Context) {
         get() = prefs.getInt(KEY_SSH_TUNNEL_TARGET_PORT, N8nModule.DEFAULT_PORT)
         set(value) = prefs.edit { putInt(KEY_SSH_TUNNEL_TARGET_PORT, value.coerceIn(1, 65535)) }
 
+    var developerMode: Boolean
+        get() = prefs.getBoolean(KEY_DEVELOPER_MODE, false)
+        set(value) = prefs.edit { putBoolean(KEY_DEVELOPER_MODE, value) }
+
     var alpineVersion: String?
         get() = prefs.getString(KEY_ALPINE_VERSION, null)
         set(value) = prefs.edit {
@@ -76,6 +83,7 @@ class AppPreferences(context: Context) {
         private const val KEY_SSH_TUNNEL_PROVIDER = "ssh_tunnel_provider"
         private const val KEY_SSH_TUNNEL_TARGET_PORT = "ssh_tunnel_target_port"
         private const val KEY_ALPINE_VERSION = "alpine_version"
+        private const val KEY_DEVELOPER_MODE = "developer_mode"
         private const val KEY_MODULE_ENABLED_PREFIX = "module_enabled_"
         private const val DEFAULT_NODE_MAX_OLD_SPACE_MB = 1024
     }

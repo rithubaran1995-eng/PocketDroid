@@ -26,6 +26,7 @@ data class BackupOperations(
     val nodeMaxOldSpaceMb: Int = 1024,
     val allowLanAccess: Boolean = true,
     val webhookBaseUrl: String = "",
+    val developerMode: Boolean = false,
     val enabledModules: Map<String, Boolean> = emptyMap(),
 )
 
@@ -168,6 +169,7 @@ object BackupBundle {
         parts.add("LAN ${if (operations.allowLanAccess) "ON" else "OFF"}")
         parts.add("Heap ${operations.nodeMaxOldSpaceMb} MB")
         if (operations.webhookBaseUrl.isNotBlank()) parts.add("Webhook URL set")
+        if (operations.developerMode) parts.add("Dev mode ON")
         if (operations.enabledModules.isNotEmpty()) {
             val enabledList = operations.enabledModules.filterValues { it }.keys.sorted()
             parts.add("Modules: ${if (enabledList.isEmpty()) "none" else enabledList.joinToString(", ")}")

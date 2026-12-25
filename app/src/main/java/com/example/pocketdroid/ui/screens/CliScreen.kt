@@ -2,7 +2,9 @@ package com.example.pocketdroid.ui.screens
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -15,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -33,6 +36,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
@@ -51,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.pocketdroid.data.CliLine
 import com.example.pocketdroid.data.CliLineKind
+import com.example.pocketdroid.data.CliRepository
 import com.example.pocketdroid.ui.components.BadgeTone
 import com.example.pocketdroid.ui.components.EmptyStateCard
 import com.example.pocketdroid.ui.components.ErrorBanner
@@ -131,86 +136,101 @@ fun CliContent(
             )
         }
 
-        // Session header & toolbar
-        Row(
+        // Session header & toolbar (2 compact rows so action icons never clip on narrow screens)
+        Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            val (label, tone) = when {
-                uiState.isConnecting -> "Connecting…" to BadgeTone.TERTIARY
-                uiState.isConnected -> "root@alpine" to BadgeTone.PRIMARY
-                else -> "Stopped" to BadgeTone.NEUTRAL
-            }
-            StatusBadge(
-                label = label,
-                tone = tone,
-            )
-            if (uiState.isConnected) {
-                if (uiState.isCommandRunning) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.padding(start = 6.dp),
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(14.dp),
-                            strokeWidth = 2.dp,
-                        )
-                        Text(
-                            text = "Running…",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.tertiary,
-                        )
-                    }
-                } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val (label, tone) = when {
+                    uiState.isConnecting -> "Connecting…" to BadgeTone.TERTIARY
+                    uiState.isConnected -> CliRepository.formatPrompt(uiState.currentWorkingDir).trimEnd() to BadgeTone.PRIMARY
+                    else -> "Stopped" to BadgeTone.NEUTRAL
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                ) {
                     StatusBadge(
-                        label = "Ready",
-                        tone = BadgeTone.SECONDARY,
-                        modifier = Modifier.padding(start = 4.dp),
+                        label = label,
+                        tone = tone,
                     )
                 }
-            }
-            Text(
-                text = "",
-                modifier = Modifier.weight(1f),
-            )
-            if (uiState.isConnected) {
-                IconButton(
-                    onClick = onRestart,
-                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
-                ) {
-                    Icon(Icons.Outlined.Refresh, contentDescription = "Restart shell")
-                }
-                IconButton(
-                    onClick = onDisconnect,
-                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
-                ) {
-                    Icon(Icons.Outlined.Stop, contentDescription = "Stop shell")
-                }
-            } else {
-                IconButton(
-                    onClick = onConnect,
-                    enabled = !uiState.isConnecting,
-                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
-                ) {
-                    Icon(Icons.Outlined.PlayArrow, contentDescription = "Start shell")
+                if (uiState.isConnected) {
+                    if (uiState.isCommandRunning) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                            )
+                            Text(
+                                text = "Running…",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.tertiary,
+                            )
+                        }
+                    } else {
+                        StatusBadge(
+                            label = "Ready",
+                            tone = BadgeTone.SECONDARY,
+                        )
+                    }
                 }
             }
-            IconButton(
-                onClick = onCopyOutput,
-                enabled = uiState.lines.isNotEmpty(),
-                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.End,
             ) {
-                Icon(Icons.Outlined.ContentCopy, contentDescription = "Copy output")
+                if (uiState.isConnected) {
+                    IconButton(
+                        onClick = onRestart,
+                        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                    ) {
+                        Icon(Icons.Outlined.Refresh, contentDescription = "Restart shell")
+                    }
+                    IconButton(
+                        onClick = onDisconnect,
+                        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                    ) {
+                        Icon(Icons.Outlined.Stop, contentDescription = "Stop shell")
+                    }
+                } else {
+                    IconButton(
+                        onClick = onConnect,
+                        enabled = !uiState.isConnecting,
+                        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                    ) {
+                        Icon(Icons.Outlined.PlayArrow, contentDescription = "Start shell")
+                    }
+                }
+                IconButton(
+                    onClick = onCopyOutput,
+                    enabled = uiState.lines.isNotEmpty(),
+                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                ) {
+                    Icon(Icons.Outlined.ContentCopy, contentDescription = "Copy output")
+                }
+                IconButton(
+                    onClick = onClearOutput,
+                    enabled = uiState.lines.isNotEmpty(),
+                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                ) {
+                    Icon(Icons.Outlined.DeleteOutline, contentDescription = "Clear output")
+                }
             }
-            IconButton(
-                onClick = onClearOutput,
-                enabled = uiState.lines.isNotEmpty(),
-                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
-            ) {
-                Icon(Icons.Outlined.DeleteOutline, contentDescription = "Clear output")
-            }
+        }
+
+        if (uiState.isCommandRunning || uiState.isConnecting) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         }
 
         // Terminal output
@@ -336,8 +356,9 @@ private fun CliPreview() {
                     CliLine(1L, "Connected to Alpine shell (/bin/sh as root)", CliLineKind.SYSTEM),
                     CliLine(2L, "# uname -a", CliLineKind.COMMAND),
                     CliLine(3L, "Linux localhost 6.6.118-android15 aarch64 Linux", CliLineKind.OUTPUT),
-                    CliLine(4L, "# node -v", CliLineKind.COMMAND),
-                    CliLine(5L, "v22.14.0", CliLineKind.OUTPUT),
+                    CliLine(4L, "root@alpine:~# node -v", CliLineKind.COMMAND),
+                    CliLine(5L, "v24.24.0", CliLineKind.OUTPUT),
+                    CliLine(6L, "[exit 0 • 85ms]", CliLineKind.SYSTEM),
                 ),
             ),
             onConnect = {},

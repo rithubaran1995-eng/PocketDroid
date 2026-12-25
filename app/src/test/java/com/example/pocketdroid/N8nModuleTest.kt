@@ -14,13 +14,28 @@ class N8nModuleTest {
         assertEquals("0.0.0.0", env["N8N_LISTEN_ADDRESS"])
         assertFalse(env.containsKey("N8N_HOST"))
         assertEquals("/root/.n8n", env["N8N_USER_FOLDER"])
+        assertEquals("/root/.n8n-files", env["N8N_RESTRICT_FILE_ACCESS_TO"])
+        assertTrue(N8nModule.START_COMMAND.contains("/root/.n8n-files"))
+        assertTrue(N8nModule.START_COMMAND.contains("/root/.n8n/.cache/v8-compile-cache"))
+        assertTrue(N8nModule.START_COMMAND.contains("chmod 600 /root/.n8n/.n8n/config"))
         assertEquals("false", env["N8N_SECURE_COOKIE"])
         assertEquals("--max-old-space-size=1024", env["NODE_OPTIONS"])
-        assertEquals("true", env["EXECUTIONS_DATA_PRUNE"])
-        assertEquals("168", env["EXECUTIONS_DATA_MAX_AGE"])
+        assertEquals("/root/.n8n/.cache/v8-compile-cache", env["NODE_COMPILE_CACHE"])
+        assertEquals("4", env["DB_SQLITE_POOL_SIZE"])
+        assertEquals("false", env["DB_SQLITE_VACUUM_ON_STARTUP"])
+        assertEquals("false", env["N8N_PYTHON_ENABLED"])
+        assertEquals("mcp", env["N8N_DISABLED_MODULES"])
+        assertEquals("false", env["N8N_VERIFIED_PACKAGES_ENABLED"])
+        assertEquals("false", env["N8N_TEMPLATES_ENABLED"])
         assertEquals("false", env["N8N_DIAGNOSTICS_ENABLED"])
         assertEquals("false", env["N8N_METRICS"])
-        assertEquals("false", env["DB_SQLITE_VACUUM_ON_STARTUP"])
+        assertEquals("true", env["EXECUTIONS_DATA_PRUNE"])
+        assertEquals("24", env["EXECUTIONS_DATA_MAX_AGE"])
+        assertEquals("200", env["EXECUTIONS_DATA_PRUNE_MAX_COUNT"])
+        assertEquals("none", env["EXECUTIONS_DATA_SAVE_ON_SUCCESS"])
+        assertEquals("false", env["EXECUTIONS_DATA_SAVE_ON_PROGRESS"])
+        assertEquals("all", env["EXECUTIONS_DATA_SAVE_ON_ERROR"])
+        assertEquals("15", env["N8N_GRACEFUL_SHUTDOWN_TIMEOUT"])
         assertFalse(env.containsKey("N8N_WEBHOOK_URL"))
         assertFalse(env.containsKey("N8N_EDITOR_BASE_URL"))
 
@@ -78,9 +93,24 @@ class N8nModuleTest {
         assertEquals(60_000L, N8nModule.OPEN_BUTTON_GRACE_MS)
         assertEquals("2.50.16", N8nModule.N8N_VERSION)
         assertEquals(
-            "npm install -g n8n@2.50.16 --no-audit --no-fund --fetch-retries=5 --fetch-retry-mintimeout=5000",
+            "npm install -g n8n@2.50.16 --prefer-offline --no-audit --no-fund --loglevel=http --fetch-retries=5 --fetch-retry-mintimeout=5000 --fetch-retry-maxtimeout=30000 && npm cache clean --force",
             N8nModule.INSTALL_N8N_COMMAND,
         )
+        assertEquals(15_000L, N8nModule.INSTALL_HEARTBEAT_INTERVAL_MS)
+    }
+
+    @Test
+    fun buildInstallNodeCommandSkipsWhenInstalledAndUsesFetchWithFallbackMirror() {
+        val script = N8nModule.buildInstallNodeCommand()
+        assertTrue(script.contains("command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1"))
+        assertTrue(script.contains("options timeout:3 attempts:2\\nnameserver 8.8.8.8\\nnameserver 1.1.1.1\\nnameserver 8.8.4.4\\n"))
+        assertTrue(script.contains("apk fetch --recursive -o /tmp/apk-dl nodejs npm"))
+        assertTrue(script.contains("apk add --no-cache /tmp/apk-dl/*.apk"))
+        assertTrue(script.contains("https://ftp.halifax.rwth-aachen.de/alpine/v3.23/main"))
+        assertTrue(script.contains("https://ftp.halifax.rwth-aachen.de/alpine/v3.23/community"))
+        assertTrue(script.contains("rm -rf /tmp/apk-dl"))
+        assertTrue(script.contains("status=\$?"))
+        assertTrue(script.contains("exit \$status"))
     }
 
     @Test
@@ -202,5 +232,17 @@ class N8nModuleTest {
             it.localPort
         }
         assertFalse(N8nModule.isPortInUse(host = "127.0.0.1", port = closedPort, timeoutMs = 500))
+    }
+
+    @Test
+    fun isFatalStartErrorDetectsMissingRuntimeAndIgnoresTransientErrors() {
+        assertTrue(
+            N8nModule.isFatalStartError(
+                "Missing/invalid in /data/app/.../lib/arm64: libproot.so (missing), libproot-loader.so (missing)"
+            )
+        )
+        assertTrue(N8nModule.isFatalStartError("Alpine rootfs is not installed yet"))
+        assertFalse(N8nModule.isFatalStartError("Temporary IO failure"))
+        assertFalse(N8nModule.isFatalStartError("Connection reset"))
     }
 }

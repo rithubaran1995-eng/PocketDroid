@@ -134,9 +134,7 @@ class AlpineInstaller(
         }
         paths.prootTmpDir.mkdirs()
 
-        File(paths.rootfsDir, "etc/resolv.conf").writeText(
-            "nameserver 1.1.1.1\nnameserver 8.8.8.8\n"
-        )
+        File(paths.rootfsDir, "etc/resolv.conf").writeText(RESOLV_CONF_CONTENT)
         File(paths.rootfsDir, "etc/hosts").writeText(
             "127.0.0.1 localhost\n::1 localhost\n"
         )
@@ -220,6 +218,8 @@ class AlpineInstaller(
         private const val TAG = "AlpineInstaller"
         const val DEFAULT_ALPINE_BRANCH = "v3.23"
         const val DEFAULT_ALPINE_VERSION = "3.23.8"
+        const val RESOLV_CONF_CONTENT =
+            "options timeout:3 attempts:2\nnameserver 8.8.8.8\nnameserver 1.1.1.1\nnameserver 8.8.4.4\n"
         const val DEFAULT_ROOTFS_SHA256 =
             "3f1bd6811370264cc363bb991ff15ac67621b239ea6e25ff2eb22af3d0641473"
         const val DEFAULT_ROOTFS_URL =

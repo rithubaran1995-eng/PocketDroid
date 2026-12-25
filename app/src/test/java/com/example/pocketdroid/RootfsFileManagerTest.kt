@@ -1,0 +1,185 @@
+package com.example.pocketdroid
+
+import com.example.pocketdroid.runtime.LargeOrBinaryFileException
+import com.example.pocketdroid.runtime.LinkProbe
+import com.example.pocketdroid.runtime.RootfsFileManager
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+
+class RootfsFileManagerTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    @Test
+    fun resolveSafeBlocksTraversalAndMapsAlpinePaths() {
+        val rootfs = tempFolder.newFolder("alpine-rootfs")
+        val n8nDir = File(rootfs, "root/.n8n").apply { mkdirs() }
+        val manager = RootfsFileManager(rootfs)
+
+        assertEquals("/", manager.toAlpinePath(rootfs))
+        assertEquals("/root/.n8n", manager.toAlpinePath(n8nDir))
+        assertEquals("/root", manager.parentAlpinePath("/root/.n8n"))
+        assertEquals("/", manager.parentAlpinePath("/root"))
+        assertEquals("/", manager.parentAlpinePath("/"))
+
+        assertEquals(n8nDir.canonicalFile, manager.resolveSafe("/root/.n8n"))
+        assertEquals(n8nDir.canonicalFile, manager.resolveSafe("root//.n8n/"))
+
+        val traversalFailure = runCatching { manager.resolveSafe("/root/../../etc/passwd") }
+        assertTrue(traversalFailure.isFailure)
+        assertTrue(traversalFailure.exceptionOrNull() is SecurityException)
+
+        val outsideFile = tempFolder.newFile("secret.txt")
+        val outsideMapFailure = runCatching { manager.toAlpinePath(outsideFile) }
+        assertTrue(outsideMapFailure.isFailure)
+        assertTrue(outsideMapFailure.exceptionOrNull() is SecurityException)
+    }
+
+    @Test
+    fun listDirectorySortsDirectoriesFirstAndFiltersHidden() {
+        val rootfs = tempFolder.newFolder("rootfs-sort")
+        val home = File(rootfs, "root").apply { mkdirs() }
+        File(home, "zeta.txt").writeText("z")
+        File(home, "Alpha.txt").writeText("a")
+        File(home, ".hidden").writeText("h")
+        File(home, "beta-dir").mkdir()
+        File(home, ".n8n").mkdir()
+
+        val manager = RootfsFileManager(rootfs)
+        val withHidden = manager.listDirectory("/root", showHidden = true).getOrThrow()
+        assertEquals(
+            listOf(".n8n", "beta-dir", ".hidden", "Alpha.txt", "zeta.txt"),
+            withHidden.map { it.name },
+        )
+
+        val withoutHidden = manager.listDirectory("/root", showHidden = false).getOrThrow()
+        assertEquals(
+            listOf("beta-dir", "Alpha.txt", "zeta.txt"),
+            withoutHidden.map { it.name },
+        )
+    }
+
+    @Test
+    fun createRenameAndDeleteWorkSafelyInsideJail() {
+        val rootfs = tempFolder.newFolder("rootfs-crud")
+        val manager = RootfsFileManager(rootfs)
+
+        val createdDir = manager.createDirectory("/", "work").getOrThrow()
+        assertEquals("/work", createdDir)
+
+        val createdFile = manager.createFile("/work", "notes.txt").getOrThrow()
+        assertEquals("/work/notes.txt", createdFile)
+        manager.writeTextFile(createdFile, "hello alpine").getOrThrow()
+        assertEquals("hello alpine", manager.readTextFile(createdFile).getOrThrow())
+
+        val renamed = manager.rename(createdFile, "notes-2.txt").getOrThrow()
+        assertEquals("/work/notes-2.txt", renamed)
+        assertEquals("hello alpine", manager.readTextFile(renamed).getOrThrow())
+
+        assertTrue(manager.delete("/").isFailure)
+        manager.delete("/work").getOrThrow()
+        assertFalse(File(rootfs, "work").exists())
+    }
+
+    @Test
+    fun deleteUnlinksSymlinkWithoutFollowingTarget() {
+        val rootfs = tempFolder.newFolder("rootfs-symlink")
+        val realDir = File(rootfs, "real").apply { mkdirs() }
+        val sentinelFile = File(realDir, "keep-me.txt").apply { writeText("important") }
+        val fakeLink = File(rootfs, "link-to-real").apply { writeText("link-placeholder") }
+
+        val fakeProbe = object : LinkProbe {
+            override fun readLinkTarget(file: File): String? {
+                return if (file.canonicalPath == fakeLink.canonicalPath) "/real" else null
+            }
+        }
+        val manager = RootfsFileManager(rootfs, linkProbe = fakeProbe)
+
+        val entries = manager.listDirectory("/").getOrThrow()
+        val linkEntry = entries.first { it.name == "link-to-real" }
+        assertTrue(linkEntry.isSymlink)
+        assertFalse(linkEntry.isDirectory)
+        assertEquals("/real", linkEntry.symlinkTarget)
+
+        manager.delete("/link-to-real").getOrThrow()
+        assertFalse(fakeLink.exists())
+        assertTrue(sentinelFile.exists())
+    }
+
+    @Test
+    fun readTextFileRejectsBinaryAndOversizedFiles() {
+        val rootfs = tempFolder.newFolder("rootfs-limits")
+        val manager = RootfsFileManager(rootfs)
+
+        val binaryFile = File(rootfs, "bin.dat")
+        binaryFile.writeBytes(byteArrayOf(0x41, 0x00, 0x42))
+        val binaryResult = manager.readTextFile("/bin.dat")
+        assertTrue(binaryResult.isFailure)
+        val binaryError = binaryResult.exceptionOrNull() as LargeOrBinaryFileException
+        assertTrue(binaryError.isBinary)
+
+        val hugeFile = File(rootfs, "huge.txt")
+        hugeFile.writeBytes(ByteArray(RootfsFileManager.MAX_TEXT_FILE_BYTES.toInt() + 1) { 'x'.code.toByte() })
+        val hugeResult = manager.readTextFile("/huge.txt")
+        assertTrue(hugeResult.isFailure)
+        val hugeError = hugeResult.exceptionOrNull() as LargeOrBinaryFileException
+        assertFalse(hugeError.isBinary)
+    }
+
+    @Test
+    fun importAndExportRoundTripBytes() {
+        val rootfs = tempFolder.newFolder("rootfs-io")
+        val manager = RootfsFileManager(rootfs)
+        val payload = "line1\nline2\n".toByteArray(Charsets.UTF_8)
+
+        val importedPath = manager.importFromStream("/", "config.env", ByteArrayInputStream(payload)).getOrThrow()
+        assertEquals("/config.env", importedPath)
+
+        val output = ByteArrayOutputStream()
+        manager.exportToStream(importedPath, output).getOrThrow()
+        assertEquals(String(payload, Charsets.UTF_8), String(output.toByteArray(), Charsets.UTF_8))
+    }
+
+    @Test
+    fun writeTextFilePreservesExecutableBitAndQuickJumpIncludesN8nFiles() {
+        assertTrue(RootfsFileManager.QUICK_JUMP_PATHS.contains("/root/.n8n-files"))
+
+        val rootfs = tempFolder.newFolder("rootfs-exec")
+        val manager = RootfsFileManager(rootfs)
+        val scriptPath = manager.createFile("/", "n8n-ctl.sh").getOrThrow()
+        val scriptFile = manager.resolveSafe(scriptPath)
+        scriptFile.writeText("#!/bin/sh\necho v1\n")
+        assertTrue(scriptFile.setExecutable(true, false))
+        assertTrue(scriptFile.canExecute())
+
+        // Re-write via writeTextFile and verify +x stays set.
+        manager.writeTextFile(scriptPath, "#!/bin/sh\necho v2\n").getOrThrow()
+        assertEquals("#!/bin/sh\necho v2\n", manager.readTextFile(scriptPath).getOrThrow())
+        assertTrue(scriptFile.canExecute())
+
+        // Verify POSIX owner-execute mode stays intact on POSIX filesystems.
+        val posixPerms = runCatching {
+            java.nio.file.Files.getPosixFilePermissions(scriptFile.toPath())
+        }.getOrNull()
+        if (posixPerms != null) {
+            assertTrue(posixPerms.contains(java.nio.file.attribute.PosixFilePermission.OWNER_EXECUTE))
+        }
+
+        // Verify applyPreservedPermissions handles non-POSIX fallback path cleanly.
+        val fallbackFile = tempFolder.newFile("script-fallback.sh")
+        manager.applyPreservedPermissions(
+            file = fallbackFile,
+            posixPermissions = null,
+            wasExecutable = true,
+        )
+        assertTrue(fallbackFile.canExecute())
+    }
+}

@@ -1,0 +1,6 @@
+Release v1.0.4:
+- Redesigned UI into a friendly Everyday Mode (Home, Apps, Files, Settings) with Guided Setup, Server Power Card, Quick Launch grid, Task Manager, and Control Panel Settings; power-user tools (CLI, Logs, technical paths) live behind a Developer Mode toggle.
+- Added built-in File Explorer for Alpine files with Workflow Files landing, breadcrumbs, search, Properties dialog, +x permission preservation, and Open in Shell handoff.
+- Enhanced Alpine CLI with working-directory tracking, exit-code completion lines, and a compact 2-row header for narrow screens.
+- Added fatal-error crash-loop protection for missing runtime binaries/rootfs.
+- Optimized n8n install resilience (fast DNS, apk fetch + mirror fallback, progress heartbeat) and startup speed (V8 bytecode cache, SQLite pool tuning, disabled unused background fetches).

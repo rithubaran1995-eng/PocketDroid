@@ -2,8 +2,9 @@ package com.example.pocketdroid.ui.navigation
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
-import androidx.compose.material.icons.outlined.Dashboard
-import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -14,6 +15,12 @@ data object DashboardRoute
 
 @Serializable
 data object ModulesRoute
+
+@Serializable
+data object FilesRoute
+
+@Serializable
+data object TaskManagerRoute
 
 @Serializable
 data object CliRoute
@@ -29,32 +36,41 @@ data class TopLevelDestination(
     val label: String,
     val icon: ImageVector,
     val contentDescription: String,
+    val developerOnly: Boolean = false,
 )
 
 val topLevelDestinations: List<TopLevelDestination> = listOf(
     TopLevelDestination(
         route = DashboardRoute,
-        label = "Dashboard",
-        icon = Icons.Outlined.Dashboard,
-        contentDescription = "Open Dashboard",
+        label = "Home",
+        icon = Icons.Outlined.Home,
+        contentDescription = "Open Home",
     ),
     TopLevelDestination(
         route = ModulesRoute,
-        label = "Modules",
-        icon = Icons.Outlined.Extension,
-        contentDescription = "Open Modules",
+        label = "Apps",
+        icon = Icons.Outlined.Apps,
+        contentDescription = "Open Apps",
+    ),
+    TopLevelDestination(
+        route = FilesRoute,
+        label = "Files",
+        icon = Icons.Outlined.Folder,
+        contentDescription = "Open File Explorer",
     ),
     TopLevelDestination(
         route = CliRoute,
         label = "CLI",
         icon = Icons.Outlined.Terminal,
-        contentDescription = "Open Alpine CLI",
+        contentDescription = "Open Alpine Terminal",
+        developerOnly = true,
     ),
     TopLevelDestination(
         route = LogsRoute,
         label = "Logs",
         icon = Icons.AutoMirrored.Outlined.ReceiptLong,
         contentDescription = "Open Logs",
+        developerOnly = true,
     ),
     TopLevelDestination(
         route = SettingsRoute,
@@ -63,3 +79,11 @@ val topLevelDestinations: List<TopLevelDestination> = listOf(
         contentDescription = "Open Settings",
     ),
 )
+
+fun visibleDestinations(developerMode: Boolean): List<TopLevelDestination> {
+    return if (developerMode) {
+        topLevelDestinations
+    } else {
+        topLevelDestinations.filterNot { it.developerOnly }
+    }
+}

@@ -15,9 +15,9 @@ RepoType: git
 Repo: https://github.com/rithubaran1995-eng/PocketDroid.git
 
 Builds:
-  - versionName: 1.0.3
-    versionCode: 4
-    commit: v1.0.3
+  - versionName: 1.0.4
+    versionCode: 5
+    commit: v1.0.4
     subdir: app
     submodules: true
     ndk: 27.2.12479018
@@ -30,5 +30,5 @@ Builds:
 AutoUpdateMode: Version
 UpdateCheckMode: Tags
 UpdateCheckData: app/build.gradle.kts|versionCode\s*=\s*(\d+)|.|versionName\s*=\s*"([^"]+)"
-CurrentVersion: 1.0.3
-CurrentVersionCode: 4
+CurrentVersion: 1.0.4
+CurrentVersionCode: 5

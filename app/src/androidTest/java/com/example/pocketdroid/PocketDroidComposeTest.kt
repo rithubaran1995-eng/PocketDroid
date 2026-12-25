@@ -63,7 +63,7 @@ class PocketDroidComposeTest {
         composeRule.onNodeWithContentDescription("Dismiss error").performClick()
         assertTrue(dismissed)
 
-        composeRule.onNodeWithText("Start server").performClick()
+        composeRule.onNodeWithText("Start Server").performClick()
         assertTrue(started)
     }
 
@@ -82,7 +82,7 @@ class PocketDroidComposeTest {
             }
         }
 
-        composeRule.onNodeWithText("No modules available").assertIsDisplayed()
+        composeRule.onNodeWithText("No apps available").assertIsDisplayed()
     }
 
     @Test

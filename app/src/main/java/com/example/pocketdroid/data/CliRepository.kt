@@ -32,14 +32,19 @@ data class CliSessionState(
     val isConnected: Boolean = false,
     val isConnecting: Boolean = false,
     val isCommandRunning: Boolean = false,
+    val currentWorkingDir: String = CliRepository.DEFAULT_WORKING_DIR,
     val lastExitCode: Int? = null,
+    val lastDurationMs: Long? = null,
     val lines: List<CliLine> = emptyList(),
     val lastError: String? = null,
 )
 
 sealed interface CliParsedEvent {
     data class OutputLine(val text: String) : CliParsedEvent
-    data class CommandDone(val exitCode: Int) : CliParsedEvent
+    data class CommandDone(
+        val exitCode: Int,
+        val workingDir: String? = null,
+    ) : CliParsedEvent
 }
 
 class CliStreamParser(
@@ -62,10 +67,10 @@ class CliStreamParser(
                 line = line.dropLast(1)
             }
 
-            val exitCode = parseSentinelLine(line)
-            if (exitCode != null) {
+            val done = parseSentinelLine(line)
+            if (done != null) {
                 bufferedEmptyLine = false
-                events.add(CliParsedEvent.CommandDone(exitCode))
+                events.add(done)
             } else {
                 if (bufferedEmptyLine) {
                     events.add(CliParsedEvent.OutputLine(""))
@@ -93,9 +98,9 @@ class CliStreamParser(
             if (remaining.endsWith('\r')) {
                 remaining = remaining.dropLast(1)
             }
-            val exitCode = parseSentinelLine(remaining)
-            if (exitCode != null) {
-                events.add(CliParsedEvent.CommandDone(exitCode))
+            val done = parseSentinelLine(remaining)
+            if (done != null) {
+                events.add(done)
             } else {
                 events.add(CliParsedEvent.OutputLine(remaining))
             }
@@ -103,20 +108,33 @@ class CliStreamParser(
         return events
     }
 
-    private fun parseSentinelLine(line: String): Int? {
+    private fun parseSentinelLine(line: String): CliParsedEvent.CommandDone? {
         if (!line.startsWith(sentinelPrefix)) return null
-        return line.removePrefix(sentinelPrefix).trim().toIntOrNull()
+        val payload = line.removePrefix(sentinelPrefix)
+        val tabIndex = payload.indexOf('\t')
+        return if (tabIndex >= 0) {
+            val code = payload.substring(0, tabIndex).trim().toIntOrNull() ?: return null
+            val cwd = payload.substring(tabIndex + 1).trim().takeIf { it.startsWith('/') }
+            CliParsedEvent.CommandDone(exitCode = code, workingDir = cwd)
+        } else {
+            val code = payload.trim().toIntOrNull() ?: return null
+            CliParsedEvent.CommandDone(exitCode = code, workingDir = null)
+        }
     }
 }
 
 class CliRepository(
     private val executor: ProotExecutor,
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
 ) {
     private val lock = Any()
     private val lineBuffer = ArrayDeque<CliLine>(MAX_LINES)
     private var nextLineId = 1L
     private var process: Process? = null
     private var stdinWriter: BufferedWriter? = null
+
+    @Volatile
+    private var commandStartedAtMs: Long? = null
 
     private val _state = MutableStateFlow(CliSessionState())
     val state: StateFlow<CliSessionState> = _state.asStateFlow()
@@ -130,7 +148,8 @@ class CliRepository(
 
         _state.update { it.copy(isConnecting = true, isCommandRunning = false, lastError = null) }
         return@withContext try {
-            val newProcess = executor.spawnInteractiveShell()
+            val cwd = _state.value.currentWorkingDir.ifBlank { DEFAULT_WORKING_DIR }
+            val newProcess = executor.spawnInteractiveShell(workDir = cwd)
             val writer = BufferedWriter(OutputStreamWriter(newProcess.outputStream))
             synchronized(lock) {
                 process = newProcess
@@ -138,12 +157,13 @@ class CliRepository(
             }
 
             appendLine("Connected to Alpine shell (/bin/sh as root)", CliLineKind.SYSTEM)
-            appendLine(PROMPT_TEXT, CliLineKind.PROMPT)
+            appendLine(formatPrompt(cwd), CliLineKind.PROMPT)
             _state.update {
                 it.copy(
                     isConnected = true,
                     isConnecting = false,
                     isCommandRunning = false,
+                    currentWorkingDir = cwd,
                     lastError = null,
                 )
             }
@@ -181,6 +201,7 @@ class CliRepository(
             process = null
             stdinWriter = null
         }
+        commandStartedAtMs = null
 
         runCatching { oldWriter?.close() }
         if (oldProcess != null && oldProcess.isAlive) {
@@ -200,6 +221,18 @@ class CliRepository(
         }
     }
 
+    suspend fun setWorkingDirectory(alpinePath: String): Result<Unit> {
+        val target = alpinePath.trim().ifEmpty { "/" }
+        val safePath = if (target.startsWith('/')) target else "/$target"
+        val alive = synchronized(lock) { process?.isAlive == true }
+        return if (!alive) {
+            _state.update { it.copy(currentWorkingDir = safePath) }
+            connect()
+        } else {
+            sendCommand("cd ${shellSingleQuote(safePath)}")
+        }
+    }
+
     suspend fun sendCommand(rawCommand: String): Result<Unit> = withContext(Dispatchers.IO) {
         val command = rawCommand.trim()
         if (command.isEmpty()) return@withContext Result.success(Unit)
@@ -214,7 +247,9 @@ class CliRepository(
             if (connectResult.isFailure) return@withContext connectResult
         }
 
-        appendLine("# $command", CliLineKind.COMMAND)
+        val cwd = _state.value.currentWorkingDir
+        appendLine("${formatPrompt(cwd)}$command", CliLineKind.COMMAND)
+        commandStartedAtMs = clockMs()
         _state.update { it.copy(isCommandRunning = true, lastError = null) }
         val wrapped = wrapCommandWithSentinel(command)
         return@withContext try {
@@ -226,6 +261,7 @@ class CliRepository(
             }
             Result.success(Unit)
         } catch (e: Exception) {
+            commandStartedAtMs = null
             val message = e.message ?: "Failed to send command"
             appendLine(message, CliLineKind.ERROR)
             _state.update {
@@ -276,6 +312,7 @@ class CliRepository(
                 }
             }
             if (isCurrent) {
+                commandStartedAtMs = null
                 val suffix = if (exitCode != null) " (exit $exitCode)" else ""
                 appendLine("Shell exited$suffix", CliLineKind.SYSTEM)
                 _state.update {
@@ -296,14 +333,20 @@ class CliRepository(
                     appendLine(event.text, CliLineKind.OUTPUT)
                 }
                 is CliParsedEvent.CommandDone -> {
-                    if (event.exitCode != 0) {
-                        appendLine("[exit ${event.exitCode}]", CliLineKind.ERROR)
-                    }
-                    appendLine(PROMPT_TEXT, CliLineKind.PROMPT)
+                    val startedAt = commandStartedAtMs
+                    commandStartedAtMs = null
+                    val durationMs = if (startedAt != null) (clockMs() - startedAt).coerceAtLeast(0L) else null
+                    val nextCwd = event.workingDir ?: _state.value.currentWorkingDir
+                    val statusText = formatCompletionLine(event.exitCode, durationMs)
+                    val statusKind = if (event.exitCode == 0) CliLineKind.SYSTEM else CliLineKind.ERROR
+                    appendLine(statusText, statusKind)
+                    appendLine(formatPrompt(nextCwd), CliLineKind.PROMPT)
                     _state.update {
                         it.copy(
                             isCommandRunning = false,
+                            currentWorkingDir = nextCwd,
                             lastExitCode = event.exitCode,
+                            lastDurationMs = durationMs,
                         )
                     }
                 }
@@ -324,13 +367,30 @@ class CliRepository(
 
     companion object {
         const val MAX_LINES = 500
+        const val DEFAULT_WORKING_DIR = "/root"
         const val SENTINEL_PREFIX = "__PD_DONE__:"
-        const val PROMPT_TEXT = "root@alpine:~# "
         private const val READ_BUFFER_SIZE = 4096
+
+        fun formatPrompt(cwd: String): String {
+            val display = if (cwd == DEFAULT_WORKING_DIR) "~" else cwd
+            return "root@alpine:$display# "
+        }
+
+        fun formatCompletionLine(exitCode: Int, durationMs: Long?): String {
+            return if (durationMs != null) {
+                "[exit $exitCode • ${durationMs}ms]"
+            } else {
+                "[exit $exitCode]"
+            }
+        }
+
+        internal fun shellSingleQuote(value: String): String {
+            return "'" + value.replace("'", "'\\''") + "'"
+        }
 
         internal fun wrapCommandWithSentinel(command: String): String {
             // Use a newline separator so trailing comments (#), semicolons, or & don't swallow/break the sentinel.
-            return "${command.trimEnd()}\nprintf '\\n${SENTINEL_PREFIX}%s\\n' \"\$?\""
+            return "${command.trimEnd()}\nprintf '\\n${SENTINEL_PREFIX}%s\\t%s\\n' \"\$?\" \"\$(pwd)\""
         }
     }
 }

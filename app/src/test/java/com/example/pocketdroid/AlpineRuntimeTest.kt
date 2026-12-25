@@ -34,6 +34,10 @@ class AlpineRuntimeTest {
             "3f1bd6811370264cc363bb991ff15ac67621b239ea6e25ff2eb22af3d0641473",
             AlpineInstaller.DEFAULT_ROOTFS_SHA256,
         )
+        assertEquals(
+            "options timeout:3 attempts:2\nnameserver 8.8.8.8\nnameserver 1.1.1.1\nnameserver 8.8.4.4\n",
+            AlpineInstaller.RESOLV_CONF_CONTENT,
+        )
     }
 
     @Test(expected = IOException::class)

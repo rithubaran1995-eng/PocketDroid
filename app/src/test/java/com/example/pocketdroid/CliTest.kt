@@ -42,7 +42,29 @@ class CliTest {
     @Test
     fun wrapCommandWithSentinelUsesNewlineAndExitCode() {
         val wrapped = CliRepository.wrapCommandWithSentinel("echo hi # comment  ")
-        assertEquals("echo hi # comment\nprintf '\\n__PD_DONE__:%s\\n' \"\$?\"", wrapped)
+        assertEquals("echo hi # comment\nprintf '\\n__PD_DONE__:%s\\t%s\\n' \"\$?\" \"\$(pwd)\"", wrapped)
+    }
+
+    @Test
+    fun streamParserHandlesExitCodeAndWorkingDirectory() {
+        val parser = CliStreamParser()
+        val events = parser.feed("changed\n\n__PD_DONE__:0\t/etc/apk\n") + parser.flush()
+        assertEquals(
+            listOf(
+                CliParsedEvent.OutputLine("changed"),
+                CliParsedEvent.CommandDone(exitCode = 0, workingDir = "/etc/apk"),
+            ),
+            events,
+        )
+    }
+
+    @Test
+    fun promptDurationAndQuotingHelpersFormatCleanly() {
+        assertEquals("root@alpine:~# ", CliRepository.formatPrompt("/root"))
+        assertEquals("root@alpine:/etc# ", CliRepository.formatPrompt("/etc"))
+        assertEquals("[exit 0 • 140ms]", CliRepository.formatCompletionLine(0, 140L))
+        assertEquals("[exit 127]", CliRepository.formatCompletionLine(127, null))
+        assertEquals("'/root/it'\\''s ok'", CliRepository.shellSingleQuote("/root/it's ok"))
     }
 
     @Test

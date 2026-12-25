@@ -13,6 +13,7 @@ data class AppSettings(
     val nodeMaxOldSpaceMb: Int,
     val allowLanAccess: Boolean = true,
     val webhookBaseUrl: String = "",
+    val developerMode: Boolean = false,
 )
 
 class SettingsRepository(
@@ -48,6 +49,11 @@ class SettingsRepository(
         _settings.value = readCurrentSettings()
     }
 
+    suspend fun setDeveloperMode(enabled: Boolean) = withContext(Dispatchers.IO) {
+        preferences.developerMode = enabled
+        _settings.value = readCurrentSettings()
+    }
+
     suspend fun readOperations(enabledModules: Map<String, Boolean>): BackupOperations = withContext(Dispatchers.IO) {
         BackupOperations(
             startOnBoot = preferences.startOnBoot,
@@ -55,6 +61,7 @@ class SettingsRepository(
             nodeMaxOldSpaceMb = preferences.nodeMaxOldSpaceMb,
             allowLanAccess = preferences.allowLanAccess,
             webhookBaseUrl = preferences.webhookBaseUrl,
+            developerMode = preferences.developerMode,
             enabledModules = enabledModules,
         )
     }
@@ -65,6 +72,7 @@ class SettingsRepository(
         preferences.nodeMaxOldSpaceMb = operations.nodeMaxOldSpaceMb.coerceIn(256, 4096)
         preferences.allowLanAccess = operations.allowLanAccess
         preferences.webhookBaseUrl = operations.webhookBaseUrl.trim()
+        preferences.developerMode = operations.developerMode
         _settings.value = readCurrentSettings()
         supervisorRepository.reloadConfig()
     }
@@ -75,5 +83,6 @@ class SettingsRepository(
         nodeMaxOldSpaceMb = preferences.nodeMaxOldSpaceMb,
         allowLanAccess = preferences.allowLanAccess,
         webhookBaseUrl = preferences.webhookBaseUrl,
+        developerMode = preferences.developerMode,
     )
 }

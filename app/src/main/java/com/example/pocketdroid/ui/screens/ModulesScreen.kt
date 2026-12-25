@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -16,9 +17,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
@@ -28,7 +29,6 @@ import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -50,7 +50,6 @@ import com.example.pocketdroid.ModuleStatus
 import com.example.pocketdroid.N8nModule
 import com.example.pocketdroid.SshTunnelModule
 import com.example.pocketdroid.data.ModuleInfo
-import com.example.pocketdroid.ui.components.BadgeTone
 import com.example.pocketdroid.ui.components.EmptyStateCard
 import com.example.pocketdroid.ui.components.ErrorBanner
 import com.example.pocketdroid.ui.components.LabeledSwitchRow
@@ -59,6 +58,7 @@ import com.example.pocketdroid.ui.components.OutlinedActionButton
 import com.example.pocketdroid.ui.components.SectionCard
 import com.example.pocketdroid.ui.components.StatusBadge
 import com.example.pocketdroid.ui.components.TonalActionButton
+import com.example.pocketdroid.ui.model.EverydayPresentation
 import com.example.pocketdroid.ui.theme.MonospaceBodyStyle
 import com.example.pocketdroid.ui.theme.PocketDroidTheme
 import com.example.pocketdroid.ui.viewmodel.ModulesUiState
@@ -69,6 +69,7 @@ fun ModulesRoute(
     viewModel: ModulesViewModel,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
+    developerMode: Boolean = false,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -88,8 +89,8 @@ fun ModulesRoute(
     LaunchedEffect(uiState.copyTextEvent) {
         val text = uiState.copyTextEvent ?: return@LaunchedEffect
         val clipboard = context.getSystemService(ClipboardManager::class.java)
-        clipboard.setPrimaryClip(ClipData.newPlainText("Tunnel URL", text))
-        onShowMessage("URL copied to clipboard")
+        clipboard.setPrimaryClip(ClipData.newPlainText("App link", text))
+        onShowMessage("Link copied to clipboard")
         viewModel.onCopyEventConsumed()
     }
 
@@ -99,12 +100,13 @@ fun ModulesRoute(
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, url)
         }
-        context.startActivity(Intent.createChooser(shareIntent, "Share tunnel URL"))
+        context.startActivity(Intent.createChooser(shareIntent, "Share link"))
         viewModel.onShareEventConsumed()
     }
 
     ModulesContent(
         uiState = uiState,
+        developerMode = developerMode,
         onToggleEnabled = viewModel::onToggleEnabled,
         onInstallModule = viewModel::onInstallModule,
         onStartModule = viewModel::onStartModule,
@@ -139,6 +141,7 @@ fun ModulesContent(
     onStopModule: (String) -> Unit,
     onDismissError: () -> Unit,
     modifier: Modifier = Modifier,
+    developerMode: Boolean = false,
     onRestartModule: (String) -> Unit = {},
     onOpenN8n: () -> Unit = {},
     onOpenUrl: (String) -> Unit = {},
@@ -173,15 +176,19 @@ fun ModulesContent(
         when {
             uiState.isLoading -> {
                 item(key = "loading") {
-                    LoadingStateCard(message = "Loading registered modules…")
+                    LoadingStateCard(message = if (developerMode) "Loading registered modules…" else "Loading your apps…")
                 }
             }
             uiState.modules.isEmpty() -> {
                 item(key = "empty") {
                     EmptyStateCard(
-                        icon = Icons.Outlined.Extension,
-                        title = "No modules available",
-                        message = "Add services like PostgreSQL, file server, or tunnels via ModuleRegistry.",
+                        icon = Icons.Outlined.Apps,
+                        title = "No apps available",
+                        message = if (developerMode) {
+                            "Add services like PostgreSQL, file server, or tunnels via ModuleRegistry."
+                        } else {
+                            "Apps you install for your server will appear here."
+                        },
                     )
                 }
             }
@@ -189,6 +196,7 @@ fun ModulesContent(
                 items(items = uiState.modules, key = { it.id }) { module ->
                     ModuleCard(
                         module = module,
+                        developerMode = developerMode,
                         onToggleEnabled = { enabled -> onToggleEnabled(module.id, enabled) },
                         onInstall = { onInstallModule(module.id) },
                         onStart = { onStartModule(module.id) },
@@ -212,18 +220,22 @@ fun ModulesContent(
     if (uiState.tunnelDialogOpen) {
         AlertDialog(
             onDismissRequest = onDismissTunnelDialog,
-            title = { Text(text = "Configure Cloudflare Tunnel") },
+            title = { Text(text = if (developerMode) "Configure Cloudflare Tunnel" else "Cloudflare Link Options") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
-                        text = "Leave the token empty for a free Quick Tunnel (*.trycloudflare.com). Paste a Cloudflare Zero Trust token to run a persistent Named Tunnel (stored in a protected 0600 file inside Alpine).",
+                        text = if (developerMode) {
+                            "Leave the token empty for a free Quick Tunnel (*.trycloudflare.com). Paste a Cloudflare Zero Trust token to run a persistent Named Tunnel (stored in a protected 0600 file inside Alpine)."
+                        } else {
+                            "Leave the token blank for a quick temporary link, or paste your Cloudflare domain token for a permanent address."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     OutlinedTextField(
                         value = uiState.tunnelPortDraft,
                         onValueChange = onTunnelPortDraftChanged,
-                        label = { Text(text = "Local target port") },
+                        label = { Text(text = if (developerMode) "Local target port" else "App port") },
                         placeholder = { Text(text = "5678") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -235,9 +247,9 @@ fun ModulesContent(
                         label = {
                             Text(
                                 text = if (uiState.tunnelHasSavedToken) {
-                                    "Replace tunnel token (optional)"
+                                    "Replace token (optional)"
                                 } else {
-                                    "Named tunnel token (optional)"
+                                    "Cloudflare token (optional)"
                                 },
                             )
                         },
@@ -245,8 +257,8 @@ fun ModulesContent(
                             Text(
                                 text = when {
                                     uiState.tunnelError != null -> uiState.tunnelError
-                                    uiState.tunnelHasSavedToken -> "A token is currently saved. Leave blank to keep it, or tap Clear token for Quick Tunnel."
-                                    else -> "Optional. Quick Tunnel needs no Cloudflare account."
+                                    uiState.tunnelHasSavedToken -> "A token is saved. Leave blank to keep it, or clear it below."
+                                    else -> "Optional. No account needed for a quick link."
                                 },
                             )
                         },
@@ -257,7 +269,7 @@ fun ModulesContent(
                     )
                     if (uiState.tunnelHasSavedToken) {
                         TextButton(onClick = onClearTunnelToken) {
-                            Text(text = "Clear saved token (switch to Quick Tunnel)")
+                            Text(text = "Clear saved token")
                         }
                     }
                 }
@@ -281,11 +293,11 @@ fun ModulesContent(
     if (uiState.sshDialogOpen) {
         AlertDialog(
             onDismissRequest = onDismissSshDialog,
-            title = { Text(text = "Configure SSH Tunnel") },
+            title = { Text(text = if (developerMode) "Configure SSH Tunnel" else "Instant Web Link Options") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
-                        text = "Choose a free zero-account HTTPS tunnel provider and the local port to expose.",
+                        text = "Choose a free link service to share your server securely over the internet.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -306,7 +318,7 @@ fun ModulesContent(
                     OutlinedTextField(
                         value = uiState.sshPortDraft,
                         onValueChange = onSshPortDraftChanged,
-                        label = { Text(text = "Local target port") },
+                        label = { Text(text = if (developerMode) "Local target port" else "App port") },
                         placeholder = { Text(text = "5678") },
                         supportingText = {
                             Text(text = uiState.sshError ?: "Default n8n port is 5678.")
@@ -338,6 +350,7 @@ fun ModulesContent(
 @Composable
 private fun ModuleCard(
     module: ModuleInfo,
+    developerMode: Boolean,
     onToggleEnabled: (Boolean) -> Unit,
     onInstall: () -> Unit,
     onStart: () -> Unit,
@@ -349,28 +362,33 @@ private fun ModuleCard(
     onShareUrl: (String) -> Unit,
     onConfigure: (() -> Unit)?,
 ) {
-    val tone = when (module.status) {
-        ModuleStatus.RUNNING -> BadgeTone.PRIMARY
-        ModuleStatus.STARTING, ModuleStatus.INSTALLING -> BadgeTone.TERTIARY
-        ModuleStatus.FAILED, ModuleStatus.ERROR -> BadgeTone.ERROR
-        ModuleStatus.STOPPED, ModuleStatus.NOT_INSTALLED -> BadgeTone.NEUTRAL
-    }
+    val presentation = EverydayPresentation.describeModule(module, developerMode)
 
     SectionCard(
-        title = module.displayName,
+        title = presentation.title,
         trailing = {
             StatusBadge(
-                label = moduleStatusLabel(module.status),
-                tone = tone,
+                label = presentation.statusLabel,
+                tone = presentation.badgeTone,
             )
         },
     ) {
+        Text(
+            text = presentation.description,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
         LabeledSwitchRow(
-            title = "Auto-start with supervisor",
-            subtitle = module.statusDetail ?: "Port ${module.port}",
+            title = if (developerMode) "Auto-start with supervisor" else "Start automatically",
+            subtitle = presentation.detailLabel ?: if (module.enabled) {
+                "Starts when your server turns on"
+            } else {
+                "Starts only when you tap Start"
+            },
             checked = module.enabled,
             onCheckedChange = onToggleEnabled,
-            switchContentDescription = "Enable ${module.displayName}",
+            switchContentDescription = "Enable ${presentation.title}",
         )
 
         if (module.publicUrl != null) {
@@ -408,7 +426,11 @@ private fun ModuleCard(
                         )
                     }
                     Text(
-                        text = "Tip: For HTTPS n8n webhooks, copy this link into Settings → Address for webhook links.",
+                        text = if (developerMode) {
+                            "Tip: For HTTPS n8n webhooks, copy this link into Settings → Address for webhook links."
+                        } else {
+                            "Tip: Paste this link in Settings → Custom web address if your workflows use webhooks."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                     )
@@ -432,14 +454,14 @@ private fun ModuleCard(
             ModuleStatus.FAILED, ModuleStatus.ERROR -> {
                 if (module.isInstalled) {
                     TonalActionButton(
-                        text = "Restart ${module.displayName}",
+                        text = "Restart",
                         onClick = onRestart,
                         icon = Icons.Outlined.Refresh,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 } else {
                     TonalActionButton(
-                        text = "Retry install",
+                        text = "Install",
                         onClick = onInstall,
                         icon = Icons.Outlined.Download,
                         modifier = Modifier.fillMaxWidth(),
@@ -457,7 +479,7 @@ private fun ModuleCard(
             }
             ModuleStatus.STOPPED -> {
                 TonalActionButton(
-                    text = "Start ${module.displayName}",
+                    text = "Start",
                     onClick = onStart,
                     icon = Icons.Outlined.PlayArrow,
                     modifier = Modifier.fillMaxWidth(),
@@ -466,14 +488,14 @@ private fun ModuleCard(
             ModuleStatus.STARTING -> {
                 if (module.id == N8nModule.MODULE_ID && module.canOpen) {
                     TonalActionButton(
-                        text = "Open n8n (localhost:5678)",
+                        text = "Open",
                         onClick = onOpenN8n,
                         icon = Icons.Outlined.OpenInBrowser,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
                 OutlinedActionButton(
-                    text = "Stop ${module.displayName}",
+                    text = "Stop",
                     onClick = onStop,
                     icon = Icons.Outlined.Stop,
                     modifier = Modifier.fillMaxWidth(),
@@ -482,36 +504,31 @@ private fun ModuleCard(
             ModuleStatus.RUNNING -> {
                 if (module.publicUrl != null) {
                     TonalActionButton(
-                        text = "Open tunnel URL",
+                        text = "Open",
                         onClick = { onOpenUrl(module.publicUrl) },
                         icon = Icons.Outlined.OpenInBrowser,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 } else if (module.id == N8nModule.MODULE_ID && module.canOpen) {
                     TonalActionButton(
-                        text = "Open n8n (localhost:5678)",
+                        text = "Open",
                         onClick = onOpenN8n,
                         icon = Icons.Outlined.OpenInBrowser,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                Row(
+                OutlinedActionButton(
+                    text = "Stop",
+                    onClick = onStop,
+                    icon = Icons.Outlined.Stop,
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedActionButton(
-                        text = "Stop ${module.displayName}",
-                        onClick = onStop,
-                        icon = Icons.Outlined.Stop,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
+                )
             }
         }
 
         if (onConfigure != null && module.status != ModuleStatus.INSTALLING) {
             OutlinedActionButton(
-                text = "Configure tunnel",
+                text = "Options",
                 onClick = onConfigure,
                 icon = Icons.Outlined.Tune,
                 modifier = Modifier.fillMaxWidth(),
@@ -520,7 +537,7 @@ private fun ModuleCard(
     }
 }
 
-@Preview(showBackground = true)
+@Preview(showBackground = true, widthDp = 360)
 @Composable
 private fun ModulesPreview() {
     PocketDroidTheme(dynamicColor = false) {
@@ -530,18 +547,25 @@ private fun ModulesPreview() {
                 modules = listOf(
                     ModuleInfo("n8n", "n8n", 5678, enabled = true, status = ModuleStatus.RUNNING, isInstalled = true),
                     ModuleInfo(
-                        id = "cloudflared",
-                        displayName = "Cloudflare Tunnel",
+                        id = SshTunnelModule.MODULE_ID,
+                        displayName = "SSH Tunnel",
                         port = 5678,
                         enabled = false,
                         status = ModuleStatus.RUNNING,
                         isInstalled = true,
-                        publicUrl = "https://amber-brook-42.trycloudflare.com",
-                        statusDetail = "Active (Quick tunnel → localhost:5678)",
+                        publicUrl = "https://amber-brook.run.pinggy-free.link",
                     ),
-                    ModuleInfo("failed", "Failed Demo", 9000, enabled = true, status = ModuleStatus.FAILED, isInstalled = true),
+                    ModuleInfo(
+                        id = CloudflareTunnelModule.MODULE_ID,
+                        displayName = "Cloudflare Tunnel",
+                        port = 5678,
+                        enabled = false,
+                        status = ModuleStatus.NOT_INSTALLED,
+                        isInstalled = false,
+                    ),
                 ),
             ),
+            developerMode = false,
             onToggleEnabled = { _, _ -> },
             onInstallModule = {},
             onStartModule = {},

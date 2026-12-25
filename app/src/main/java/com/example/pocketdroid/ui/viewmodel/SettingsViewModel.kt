@@ -27,6 +27,7 @@ data class SettingsUiState(
     val webhookBaseUrl: String = "",
     val webhookBaseUrlDraft: String = "",
     val webhookBaseUrlError: String? = null,
+    val developerMode: Boolean = false,
     val restartN8nNeeded: Boolean = false,
     val batteryOptExempt: Boolean = false,
     val pathsInfo: RuntimePathsInfo? = null,
@@ -65,6 +66,7 @@ class SettingsViewModel(
                         allowLanAccess = settings.allowLanAccess,
                         webhookBaseUrl = settings.webhookBaseUrl,
                         webhookBaseUrlDraft = if (shouldSyncDraft) settings.webhookBaseUrl else current.webhookBaseUrlDraft,
+                        developerMode = settings.developerMode,
                     )
                 }
             }
@@ -94,6 +96,12 @@ class SettingsViewModel(
     fun onOnlyWhileChargingChanged(enabled: Boolean) {
         viewModelScope.launch {
             settingsRepository.setOnlyWhileCharging(enabled)
+        }
+    }
+
+    fun onDeveloperModeChanged(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setDeveloperMode(enabled)
         }
     }
 

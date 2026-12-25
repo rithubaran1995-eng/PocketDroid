@@ -14,19 +14,22 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.BatterySaver
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Restore
+import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
@@ -68,6 +71,9 @@ fun SettingsRoute(
     viewModel: SettingsViewModel,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onOpenCli: () -> Unit = {},
+    onOpenLogs: () -> Unit = {},
+    onVerifyLinuxEngine: () -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -113,6 +119,7 @@ fun SettingsRoute(
         uiState = uiState,
         onStartOnBootChanged = viewModel::onStartOnBootChanged,
         onOnlyWhileChargingChanged = viewModel::onOnlyWhileChargingChanged,
+        onDeveloperModeChanged = viewModel::onDeveloperModeChanged,
         onAllowLanAccessChanged = viewModel::onAllowLanAccessChanged,
         onWebhookUrlDraftChanged = viewModel::onWebhookUrlDraftChanged,
         onSaveWebhookUrl = viewModel::onSaveWebhookUrl,
@@ -138,6 +145,9 @@ fun SettingsRoute(
         onDismissBackupError = viewModel::onBackupErrorDismissed,
         onRequestBatterySettings = viewModel::onRequestBatterySettings,
         onCopyAdbCommand = viewModel::onCopyAdbCommand,
+        onOpenCli = onOpenCli,
+        onOpenLogs = onOpenLogs,
+        onVerifyLinuxEngine = onVerifyLinuxEngine,
         modifier = modifier,
     )
 }
@@ -151,6 +161,7 @@ fun SettingsContent(
     onRequestBatterySettings: () -> Unit,
     onCopyAdbCommand: () -> Unit,
     modifier: Modifier = Modifier,
+    onDeveloperModeChanged: (Boolean) -> Unit = {},
     onAllowLanAccessChanged: (Boolean) -> Unit = {},
     onWebhookUrlDraftChanged: (String) -> Unit = {},
     onSaveWebhookUrl: () -> Unit = {},
@@ -163,6 +174,9 @@ fun SettingsContent(
     onConfirmImport: () -> Unit = {},
     onCancelImport: () -> Unit = {},
     onDismissBackupError: () -> Unit = {},
+    onOpenCli: () -> Unit = {},
+    onOpenLogs: () -> Unit = {},
+    onVerifyLinuxEngine: () -> Unit = {},
 ) {
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -176,9 +190,10 @@ fun SettingsContent(
             return@LazyColumn
         }
 
+        // 1. Startup & Power
         item(key = "power") {
             SectionCard(
-                title = "Power & Boot",
+                title = "Startup & Power",
                 trailing = {
                     StatusBadge(
                         label = if (uiState.batteryOptExempt) "Unrestricted" else "Optimized",
@@ -187,24 +202,24 @@ fun SettingsContent(
                 },
             ) {
                 LabeledSwitchRow(
-                    title = "Start server on boot",
-                    subtitle = "Automatically launch SupervisorService after device reboot.",
+                    title = "Start automatically with phone",
+                    subtitle = "Turn your server on after your phone restarts.",
                     checked = uiState.startOnBoot,
                     onCheckedChange = onStartOnBootChanged,
-                    switchContentDescription = "Start server on boot",
+                    switchContentDescription = "Start automatically with phone",
                 )
                 LabeledSwitchRow(
                     title = "Run only while charging",
-                    subtitle = "Pause modules when unplugged and resume when power connects.",
+                    subtitle = "Pause apps when unplugged and resume when charging.",
                     checked = uiState.onlyWhileCharging,
                     onCheckedChange = onOnlyWhileChargingChanged,
                     switchContentDescription = "Run only while charging",
                 )
                 OutlinedActionButton(
                     text = if (uiState.batteryOptExempt) {
-                        "Battery optimization: Unrestricted"
+                        "Background battery: Allowed"
                     } else {
-                        "Battery optimization settings"
+                        "Background battery permission"
                     },
                     onClick = onRequestBatterySettings,
                     icon = Icons.Outlined.BatterySaver,
@@ -213,37 +228,49 @@ fun SettingsContent(
             }
         }
 
+        // 2. Network & Sharing
         item(key = "local_network") {
             SectionCard(
-                title = "Local Network",
+                title = "Network & Sharing",
                 trailing = {
                     StatusBadge(
-                        label = if (uiState.allowLanAccess) "LAN ON" else "Local only",
+                        label = if (uiState.allowLanAccess) "Wi-Fi ON" else "This Phone Only",
                         tone = if (uiState.allowLanAccess) BadgeTone.PRIMARY else BadgeTone.NEUTRAL,
                     )
                 },
             ) {
                 LabeledSwitchRow(
-                    title = "Allow other devices on the network",
-                    subtitle = if (uiState.allowLanAccess) {
-                        "n8n listens on all interfaces (0.0.0.0)."
+                    title = "Allow Wi-Fi devices",
+                    subtitle = if (uiState.developerMode) {
+                        if (uiState.allowLanAccess) {
+                            "n8n listens on all interfaces (0.0.0.0)."
+                        } else {
+                            "n8n listens only on 127.0.0.1."
+                        }
                     } else {
-                        "n8n listens only on 127.0.0.1."
+                        if (uiState.allowLanAccess) {
+                            "Other devices on your Wi-Fi or hotspot can connect."
+                        } else {
+                            "Only this phone can access your server."
+                        }
                     },
                     checked = uiState.allowLanAccess,
                     onCheckedChange = onAllowLanAccessChanged,
-                    switchContentDescription = "Allow other devices on the network",
+                    switchContentDescription = "Allow Wi-Fi devices",
                 )
 
                 OutlinedTextField(
                     value = uiState.webhookBaseUrlDraft,
                     onValueChange = onWebhookUrlDraftChanged,
-                    label = { Text(text = "Address for webhook links") },
-                    placeholder = { Text(text = "http://192.168.43.1:5678/") },
+                    label = { Text(text = "Custom web address (optional)") },
+                    placeholder = { Text(text = "https://your-link.example/") },
                     supportingText = {
                         Text(
-                            text = uiState.webhookBaseUrlError
-                                ?: "Optional. Leave empty to let n8n use its defaults. Sets N8N_WEBHOOK_URL and N8N_EDITOR_BASE_URL on start.",
+                            text = uiState.webhookBaseUrlError ?: if (uiState.developerMode) {
+                                "Optional. Passed as N8N_WEBHOOK_URL and N8N_EDITOR_BASE_URL."
+                            } else {
+                                "Optional. Paste your public link here if your workflows use webhooks."
+                            },
                         )
                     },
                     isError = uiState.webhookBaseUrlError != null,
@@ -277,7 +304,7 @@ fun SettingsContent(
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        androidx.compose.foundation.layout.Column(
+                        Column(
                             modifier = Modifier.padding(12.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
@@ -298,10 +325,15 @@ fun SettingsContent(
             }
         }
 
+        // 3. Backup & Restore
         item(key = "backup") {
-            SectionCard(title = "Backup & Import (Data + Operations)") {
+            SectionCard(title = "Backup & Restore") {
                 Text(
-                    text = "Saves n8n data (/root/.n8n, excluding .cache) and Pocket Droid operations/settings (boot, charging, heap, LAN, webhook URL, enabled modules) to a folder you choose on this device so backups survive uninstalls.",
+                    text = if (uiState.developerMode) {
+                        "Saves n8n data (/root/.n8n, excluding .cache) and Pocket Droid operations/settings (boot, charging, heap, LAN, webhook URL, developer mode, enabled modules) to a folder you choose."
+                    } else {
+                        "Save a copy of your workflows, data, and settings to your phone so you can restore them anytime."
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -315,14 +347,14 @@ fun SettingsContent(
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
                 TonalActionButton(
-                    text = if (uiState.isBackingUp) "Exporting backup…" else "Backup data & operations",
+                    text = if (uiState.isBackingUp) "Saving backup…" else "Save Backup to Phone",
                     onClick = onBackupN8nData,
                     enabled = !uiState.isBackingUp && !uiState.isImporting,
                     icon = Icons.Outlined.Backup,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedActionButton(
-                    text = if (uiState.isImporting) "Importing backup…" else "Import backup",
+                    text = if (uiState.isImporting) "Restoring backup…" else "Restore from Backup",
                     onClick = onImportBackup,
                     enabled = !uiState.isBackingUp && !uiState.isImporting,
                     icon = Icons.Outlined.Restore,
@@ -352,62 +384,106 @@ fun SettingsContent(
             }
         }
 
-        item(key = "node_heap") {
-            SectionCard(title = "Node.js Memory Limit (n8n)") {
-                Text(
-                    text = "Sets NODE_OPTIONS=--max-old-space-size=${uiState.nodeMaxOldSpaceMb} MB for n8n.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+        // 4. Advanced / Developer Mode
+        item(key = "developer_mode") {
+            SectionCard(
+                title = "Advanced / Developer Mode",
+                trailing = {
+                    StatusBadge(
+                        label = if (uiState.developerMode) "ON" else "OFF",
+                        tone = if (uiState.developerMode) BadgeTone.PRIMARY else BadgeTone.NEUTRAL,
+                    )
+                },
+            ) {
+                LabeledSwitchRow(
+                    title = "Developer Mode",
+                    subtitle = "Show Linux terminal, raw logs, system paths, and technical diagnostics.",
+                    checked = uiState.developerMode,
+                    onCheckedChange = onDeveloperModeChanged,
+                    switchContentDescription = "Developer Mode",
                 )
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(SettingsViewModel.NODE_HEAP_OPTIONS_MB) { mb ->
-                        FilterChip(
-                            selected = uiState.nodeMaxOldSpaceMb == mb,
-                            onClick = { onNodeHeapChanged(mb) },
-                            label = { Text(text = "$mb MB") },
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                        )
+
+                if (uiState.developerMode) {
+                    TonalActionButton(
+                        text = "Alpine Terminal (CLI)",
+                        onClick = onOpenCli,
+                        icon = Icons.Outlined.Terminal,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedActionButton(
+                        text = "Raw System Logs",
+                        onClick = onOpenLogs,
+                        icon = Icons.AutoMirrored.Outlined.ReceiptLong,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedActionButton(
+                        text = "Verify Linux Engine",
+                        onClick = onVerifyLinuxEngine,
+                        icon = Icons.Outlined.VerifiedUser,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        }
+
+        if (uiState.developerMode) {
+            item(key = "node_heap") {
+                SectionCard(title = "Node.js Memory Limit (n8n)") {
+                    Text(
+                        text = "Sets NODE_OPTIONS=--max-old-space-size=${uiState.nodeMaxOldSpaceMb} MB for n8n.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(SettingsViewModel.NODE_HEAP_OPTIONS_MB) { mb ->
+                            FilterChip(
+                                selected = uiState.nodeMaxOldSpaceMb == mb,
+                                onClick = { onNodeHeapChanged(mb) },
+                                label = { Text(text = "$mb MB") },
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                            )
+                        }
                     }
                 }
             }
-        }
 
-        item(key = "ppk") {
-            SectionCard(title = "Android 12+ Phantom Process Killer") {
-                Text(
-                    text = "If child processes are killed under heavy load, run this once via ADB:",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                SelectionContainer {
+            item(key = "ppk") {
+                SectionCard(title = "Android 12+ Phantom Process Killer") {
                     Text(
-                        text = SettingsViewModel.PPK_ADB_COMMAND,
-                        style = MonospaceBodyStyle,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        text = "If child processes are killed under heavy load, run this once via ADB:",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                }
-                OutlinedActionButton(
-                    text = "Copy ADB command",
-                    onClick = onCopyAdbCommand,
-                    icon = Icons.Outlined.ContentCopy,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        }
-
-        if (uiState.pathsInfo != null) {
-            item(key = "paths") {
-                SectionCard(title = "Runtime Paths") {
                     SelectionContainer {
                         Text(
-                            text = buildString {
-                                appendLine("nativeLibDir: ${uiState.pathsInfo.nativeLibDir}")
-                                appendLine("rootfsDir: ${uiState.pathsInfo.rootfsDir}")
-                                append("prootTmpDir: ${uiState.pathsInfo.prootTmpDir}")
-                            },
+                            text = SettingsViewModel.PPK_ADB_COMMAND,
                             style = MonospaceBodyStyle,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = MaterialTheme.colorScheme.onSurface,
                         )
+                    }
+                    OutlinedActionButton(
+                        text = "Copy ADB command",
+                        onClick = onCopyAdbCommand,
+                        icon = Icons.Outlined.ContentCopy,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+
+            if (uiState.pathsInfo != null) {
+                item(key = "paths") {
+                    SectionCard(title = "Runtime Paths") {
+                        SelectionContainer {
+                            Text(
+                                text = buildString {
+                                    appendLine("nativeLibDir: ${uiState.pathsInfo.nativeLibDir}")
+                                    appendLine("rootfsDir: ${uiState.pathsInfo.rootfsDir}")
+                                    append("prootTmpDir: ${uiState.pathsInfo.prootTmpDir}")
+                                },
+                                style = MonospaceBodyStyle,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
@@ -418,31 +494,21 @@ fun SettingsContent(
     if (pending != null) {
         val formatLabel = when (pending.format) {
             BackupFormat.FULL_BUNDLE -> "Full Pocket Droid backup"
-            BackupFormat.LEGACY_N8N_ONLY,
-            BackupFormat.LEGACY_ROOT_CONTENTS -> "Legacy n8n data backup"
+            BackupFormat.LEGACY_N8N_ONLY -> "Legacy n8n backup (.n8n/.n8n)"
+            BackupFormat.LEGACY_ROOT_CONTENTS -> "Legacy n8n backup (.n8n)"
         }
         AlertDialog(
             onDismissRequest = onCancelImport,
-            title = { Text(text = "Import backup?") },
+            title = { Text(text = "Restore backup?") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "${pending.fileName}\n$formatLabel • ${(pending.archiveSizeBytes / 1024L).coerceAtLeast(1L)} KB",
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = "$formatLabel • ${pending.fileName}",
+                        style = MaterialTheme.typography.titleSmall,
                     )
                     if (pending.createdAtIso != null) {
                         Text(
                             text = "Created: ${pending.createdAtIso}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    if (pending.n8nVersion != null || pending.alpineVersion != null) {
-                        Text(
-                            text = listOfNotNull(
-                                pending.n8nVersion?.let { "n8n $it" },
-                                pending.alpineVersion?.let { "Alpine $it" },
-                            ).joinToString(" • "),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -465,7 +531,7 @@ fun SettingsContent(
                             enabled = pending.hasN8nData,
                         )
                         Text(
-                            text = if (pending.hasN8nData) "Restore n8n data" else "No n8n data in archive",
+                            text = if (pending.hasN8nData) "Restore workflows & data" else "No data in archive",
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.padding(start = 12.dp),
                         )
@@ -488,7 +554,7 @@ fun SettingsContent(
                             enabled = pending.hasOperations,
                         )
                         Text(
-                            text = if (pending.hasOperations) "Restore operations & settings" else "No operations/settings in archive",
+                            text = if (pending.hasOperations) "Restore settings" else "No settings in archive",
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.padding(start = 12.dp),
                         )
@@ -501,7 +567,11 @@ fun SettingsContent(
                         )
                     }
                     Text(
-                        text = "Stop the server before restoring n8n data. Previous data is kept at root/.n8n.pre-restore-bak.",
+                        text = if (uiState.developerMode) {
+                            "Stop the server before restoring n8n data. Previous data is kept at root/.n8n.pre-restore-bak."
+                        } else {
+                            "Stop the server before restoring your data. Your previous data is kept safely as a backup copy."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                     )
@@ -525,13 +595,36 @@ fun SettingsContent(
     }
 }
 
-@Preview(showBackground = true)
+@Preview(showBackground = true, widthDp = 360)
+@Composable
+private fun SettingsEverydayPreview() {
+    PocketDroidTheme(dynamicColor = false) {
+        SettingsContent(
+            uiState = SettingsUiState(
+                isLoading = false,
+                developerMode = false,
+                startOnBoot = true,
+                onlyWhileCharging = false,
+                allowLanAccess = true,
+                batteryOptExempt = true,
+            ),
+            onStartOnBootChanged = {},
+            onOnlyWhileChargingChanged = {},
+            onNodeHeapChanged = {},
+            onRequestBatterySettings = {},
+            onCopyAdbCommand = {},
+        )
+    }
+}
+
+@Preview(showBackground = true, widthDp = 360)
 @Composable
 private fun SettingsPreview() {
     PocketDroidTheme(dynamicColor = false) {
         SettingsContent(
             uiState = SettingsUiState(
                 isLoading = false,
+                developerMode = true,
                 startOnBoot = true,
                 onlyWhileCharging = true,
                 nodeMaxOldSpaceMb = 1024,
@@ -540,7 +633,7 @@ private fun SettingsPreview() {
                 webhookBaseUrlDraft = "http://192.168.43.1:5678/",
                 restartN8nNeeded = true,
                 batteryOptExempt = true,
-                lastBackupPath = "/storage/emulated/0/Android/data/com.example.pocketdroid/files/backups/n8n-backup-20261220-120000.tar.gz",
+                lastBackupPath = "/storage/emulated/0/Android/data/.../backups/pocketdroid-backup-20261224.tar.gz",
                 pathsInfo = RuntimePathsInfo(
                     nativeLibDir = "/data/app/.../lib/arm64",
                     rootfsDir = "/data/user/0/.../files/alpine-rootfs",

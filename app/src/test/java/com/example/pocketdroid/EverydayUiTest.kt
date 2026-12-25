@@ -1,0 +1,227 @@
+package com.example.pocketdroid
+
+import android.content.SharedPreferences
+import com.example.pocketdroid.data.BackupBundle
+import com.example.pocketdroid.data.BackupManifest
+import com.example.pocketdroid.data.BackupOperations
+import com.example.pocketdroid.data.ModuleInfo
+import com.example.pocketdroid.runtime.RootfsEntry
+import com.example.pocketdroid.ui.model.EverydayPresentation
+import com.example.pocketdroid.ui.navigation.visibleDestinations
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class EverydayUiTest {
+
+    @Test
+    fun developerModePreferenceDefaultsFalseAndPersists() {
+        val fakePrefs = InMemorySharedPreferences()
+        val appPrefs = AppPreferences(fakePrefs)
+
+        assertFalse(appPrefs.developerMode)
+
+        appPrefs.developerMode = true
+        assertTrue(appPrefs.developerMode)
+        // Verify a new AppPreferences instance reading the same store sees persisted value.
+        assertTrue(AppPreferences(fakePrefs).developerMode)
+
+        appPrefs.developerMode = false
+        assertFalse(AppPreferences(fakePrefs).developerMode)
+    }
+
+    @Test
+    fun backupOperationsRoundTripsDeveloperModeAndStaysBackwardCompatible() {
+        val manifest = BackupManifest(
+            createdAtIso = "2026-12-24T12:00:00Z",
+            appVersionName = "1.0.3",
+            operations = BackupOperations(
+                startOnBoot = true,
+                developerMode = true,
+            ),
+        )
+        val encoded = BackupBundle.encodeManifest(manifest)
+        val decoded = BackupBundle.decodeManifest(encoded)
+        assertTrue(decoded.operations?.developerMode == true)
+        assertTrue(BackupBundle.formatOperationsSummary(decoded.operations!!).contains("Dev mode ON"))
+
+        // Older backups without "developerMode" key default cleanly to false.
+        val legacyJson = """
+            {
+              "formatVersion": 1,
+              "createdAtIso": "2026-12-23T12:00:00Z",
+              "appVersionName": "1.0.2",
+              "includesN8nData": true,
+              "operations": {
+                "startOnBoot": false,
+                "onlyWhileCharging": false,
+                "nodeMaxOldSpaceMb": 1024,
+                "allowLanAccess": true,
+                "webhookBaseUrl": ""
+              }
+            }
+        """.trimIndent()
+        val legacyDecoded = BackupBundle.decodeManifest(legacyJson)
+        assertFalse(legacyDecoded.operations?.developerMode ?: true)
+    }
+
+    @Test
+    fun visibleDestinationsSwitchBetweenEverydayFourAndDeveloperSix() {
+        val everyday = visibleDestinations(developerMode = false)
+        assertEquals(listOf("Home", "Apps", "Files", "Settings"), everyday.map { it.label })
+
+        val dev = visibleDestinations(developerMode = true)
+        assertEquals(listOf("Home", "Apps", "Files", "CLI", "Logs", "Settings"), dev.map { it.label })
+    }
+
+    @Test
+    fun friendlyFileTypeMapsCommonExtensionsAndSpecialEntries() {
+        assertEquals("Folder", EverydayPresentation.friendlyFileType("reports", isDirectory = true, isSymlink = false))
+        assertEquals("Shortcut", EverydayPresentation.friendlyFileType("latest", isDirectory = false, isSymlink = true))
+        assertEquals("CSV Spreadsheet", EverydayPresentation.friendlyFileType("news.csv", isDirectory = false, isSymlink = false))
+        assertEquals("JSON Data", EverydayPresentation.friendlyFileType("config.JSON", isDirectory = false, isSymlink = false))
+        assertEquals("Text Document", EverydayPresentation.friendlyFileType("notes.txt", isDirectory = false, isSymlink = false))
+        assertEquals("Text Document", EverydayPresentation.friendlyFileType("README.md", isDirectory = false, isSymlink = false))
+        assertEquals("Script", EverydayPresentation.friendlyFileType("n8n-ctl.sh", isDirectory = false, isSymlink = false))
+        assertEquals("Database", EverydayPresentation.friendlyFileType("database.sqlite", isDirectory = false, isSymlink = false))
+        assertEquals("Backup Archive", EverydayPresentation.friendlyFileType("backup.tar.gz", isDirectory = false, isSymlink = false))
+        assertEquals("File", EverydayPresentation.friendlyFileType("LICENSE", isDirectory = false, isSymlink = false))
+    }
+
+    @Test
+    fun buildBreadcrumbsProducesFriendlyEverydayAndRawDeveloperSegments() {
+        val workflow = EverydayPresentation.buildBreadcrumbs("/root/.n8n-files", developerMode = false)
+        assertEquals(listOf("This Server", "Workflow Files"), workflow.map { it.label })
+        assertEquals("/root/.n8n-files", workflow.last().alpinePath)
+
+        val nested = EverydayPresentation.buildBreadcrumbs("/root/.n8n-files/archive/2026", developerMode = false)
+        assertEquals(listOf("This Server", "Workflow Files", "archive", "2026"), nested.map { it.label })
+        assertEquals("/root/.n8n-files/archive", nested[2].alpinePath)
+
+        val appData = EverydayPresentation.buildBreadcrumbs("/root/.n8n", developerMode = false)
+        assertEquals(listOf("This Server", "App Data"), appData.map { it.label })
+
+        val myFolder = EverydayPresentation.buildBreadcrumbs("/root", developerMode = false)
+        assertEquals(listOf("This Server", "My Folder"), myFolder.map { it.label })
+
+        val devRaw = EverydayPresentation.buildBreadcrumbs("/etc/ssl", developerMode = true)
+        assertEquals(listOf("/", "etc", "ssl"), devRaw.map { it.label })
+        assertEquals("/etc/ssl", devRaw.last().alpinePath)
+    }
+
+    @Test
+    fun quickAccessFilteringHidesSystemPathsInEverydayModeUnlessToggled() {
+        val everyday = EverydayPresentation.quickAccessItems(developerMode = false, showSystemAndHidden = false)
+        assertEquals(
+            listOf("Workflow Files", "App Data", "My Folder"),
+            everyday.map { it.label },
+        )
+        assertTrue(everyday.none { it.alpinePath in listOf("/etc", "/tmp", "/") })
+
+        val withHidden = EverydayPresentation.quickAccessItems(developerMode = false, showSystemAndHidden = true)
+        assertEquals(6, withHidden.size)
+
+        val dev = EverydayPresentation.quickAccessItems(developerMode = true, showSystemAndHidden = false)
+        assertEquals(6, dev.size)
+    }
+
+    @Test
+    fun filterEntriesByNameMatchesCaseInsensitively() {
+        val entries = listOf(
+            RootfsEntry("tech_news_log.csv", "/root/.n8n-files/tech_news_log.csv", false, false, null, 100, 0),
+            RootfsEntry("config.json", "/root/.n8n-files/config.json", false, false, null, 50, 0),
+            RootfsEntry("Notes", "/root/.n8n-files/Notes", true, false, null, 0, 0),
+        )
+        assertEquals(3, EverydayPresentation.filterEntriesByName(entries, "  ").size)
+        assertEquals(listOf("tech_news_log.csv"), EverydayPresentation.filterEntriesByName(entries, "NEWS").map { it.name })
+        assertTrue(EverydayPresentation.filterEntriesByName(entries, "missing").isEmpty())
+    }
+
+    @Test
+    fun describeModuleAndSummarizeActivityProduceFriendlyCopy() {
+        val n8n = EverydayPresentation.describeModule(
+            ModuleInfo("n8n", "n8n", 5678, true, ModuleStatus.RUNNING, true),
+            developerMode = false,
+        )
+        assertEquals("n8n Automation", n8n.title)
+        assertEquals("Running", n8n.statusLabel)
+
+        val ssh = EverydayPresentation.describeModule(
+            ModuleInfo(SshTunnelModule.MODULE_ID, "SSH Tunnel", 5678, false, ModuleStatus.FAILED, true),
+            developerMode = false,
+        )
+        assertEquals("Instant Web Link", ssh.title)
+        assertEquals("Needs Attention", ssh.statusLabel)
+
+        val cf = EverydayPresentation.describeModule(
+            ModuleInfo(CloudflareTunnelModule.MODULE_ID, "Cloudflare Tunnel", 5678, false, ModuleStatus.STOPPED, false),
+            developerMode = false,
+        )
+        assertEquals("Cloudflare Link", cf.title)
+        assertEquals("Ready", cf.statusLabel)
+
+        val activity = EverydayPresentation.summarizeActivity(
+            listOf(
+                LogStore.LogEntry(1L, "n8n", LogStore.Level.INFO, "Scheduler pass tick"),
+                LogStore.LogEntry(2L, "SupervisorService", LogStore.Level.INFO, "Module n8n passed health check and is now Running"),
+                LogStore.LogEntry(3L, "Backup", LogStore.Level.INFO, "Exported backup (196 entries) to file.tar.gz"),
+            )
+        )
+        assertEquals(2, activity.size)
+        assertEquals("Backup saved", activity[0].title)
+        assertEquals("n8n Automation is running", activity[1].title)
+    }
+
+    private class InMemorySharedPreferences : SharedPreferences {
+        private val data = mutableMapOf<String, Any?>()
+
+        override fun getAll(): MutableMap<String, *> = data.toMutableMap()
+        override fun getString(key: String?, defValue: String?): String? = data[key] as? String ?: defValue
+        @Suppress("UNCHECKED_CAST")
+        override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? =
+            (data[key] as? Set<String>)?.toMutableSet() ?: defValues
+        override fun getInt(key: String?, defValue: Int): Int = data[key] as? Int ?: defValue
+        override fun getLong(key: String?, defValue: Long): Long = data[key] as? Long ?: defValue
+        override fun getFloat(key: String?, defValue: Float): Float = data[key] as? Float ?: defValue
+        override fun getBoolean(key: String?, defValue: Boolean): Boolean = data[key] as? Boolean ?: defValue
+        override fun contains(key: String?): Boolean = data.containsKey(key)
+        override fun edit(): SharedPreferences.Editor = InMemoryEditor(data)
+        override fun registerOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {}
+        override fun unregisterOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {}
+
+        private class InMemoryEditor(
+            private val target: MutableMap<String, Any?>,
+        ) : SharedPreferences.Editor {
+            private val pending = mutableMapOf<String, Any?>()
+            private var clearAll = false
+
+            override fun putString(key: String?, value: String?) = apply { if (key != null) pending[key] = value }
+            override fun putStringSet(key: String?, values: MutableSet<String>?) = apply { if (key != null) pending[key] = values }
+            override fun putInt(key: String?, value: Int) = apply { if (key != null) pending[key] = value }
+            override fun putLong(key: String?, value: Long) = apply { if (key != null) pending[key] = value }
+            override fun putFloat(key: String?, value: Float) = apply { if (key != null) pending[key] = value }
+            override fun putBoolean(key: String?, value: Boolean) = apply { if (key != null) pending[key] = value }
+            override fun remove(key: String?) = apply { if (key != null) pending[key] = REMOVED }
+            override fun clear() = apply { clearAll = true }
+            override fun commit(): Boolean {
+                apply()
+                return true
+            }
+            override fun apply() {
+                if (clearAll) {
+                    target.clear()
+                    clearAll = false
+                }
+                pending.forEach { (k, v) ->
+                    if (v === REMOVED) target.remove(k) else target[k] = v
+                }
+                pending.clear()
+            }
+        }
+
+        private companion object {
+            val REMOVED = Any()
+        }
+    }
+}
