@@ -1,0 +1,5 @@
+Release v1.0.5:
+- Added fast first-time server setup using a pruned pre-built Alpine 3.23.8 + Node.js 24 + n8n 2.50.16 arm64 runtime bundle (286 MB, downloaded at runtime so the APK stays ~7 MB).
+- Added 8x parallel resumable HTTP Range downloading (ChunkedDownloader) with live speed and ETA, atomic chunk staging, and automatic fallback to standard Alpine + apk + npm setup if unavailable.
+- Existing installed Alpine/n8n data is never overwritten during updates or setup checks.
+- Hardened TarGzExtractor to skip special device/FIFO/socket entries cleanly.
