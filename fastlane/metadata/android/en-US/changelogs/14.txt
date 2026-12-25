@@ -1,0 +1,4 @@
+Release v1.0.13:
+- Added Private Access (Tailscale) module installed on demand via Alpine apk using userspace networking (no root, no Android VPN slot), with optional Headscale login server, Keystore-encrypted auth keys, 1-tap "Sign in to Tailscale", and Tailnet + local app health verification.
+- Added 1-tap "Verify" route checks (DNS + /healthz + fallback + HTTPS check) on active tunnel cards in Apps and Custom web address in Settings.
+- Added optional Dynamic DNS updater (DuckDNS & Cloudflare DNS API, off by default) under Settings → Network & Sharing with Keystore-encrypted tokens, hourly WorkManager updates, and skip-when-IP-unchanged logic.

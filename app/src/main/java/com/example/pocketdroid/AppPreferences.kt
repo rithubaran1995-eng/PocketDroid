@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
 import com.example.pocketdroid.data.BackupSchedule
+import com.example.pocketdroid.data.DdnsProvider
 import com.example.pocketdroid.security.SecretStore
 
 class AppPreferences internal constructor(
@@ -82,6 +83,60 @@ class AppPreferences internal constructor(
         get() = prefs.getInt(KEY_SSH_TUNNEL_TARGET_PORT, N8nModule.DEFAULT_PORT)
         set(value) = prefs.edit { putInt(KEY_SSH_TUNNEL_TARGET_PORT, value.coerceIn(1, 65535)) }
 
+    var tailscaleLoginServer: String
+        get() = prefs.getString(KEY_TAILSCALE_LOGIN_SERVER, "") ?: ""
+        set(value) = prefs.edit { putString(KEY_TAILSCALE_LOGIN_SERVER, value.trim()) }
+
+    var tailscaleTargetPort: Int
+        get() = prefs.getInt(KEY_TAILSCALE_TARGET_PORT, N8nModule.DEFAULT_PORT)
+        set(value) = prefs.edit { putInt(KEY_TAILSCALE_TARGET_PORT, value.coerceIn(1, 65535)) }
+
+    var tailscaleAuthKey: String
+        get() = secretStore?.getSecret(SecretStore.KEY_TAILSCALE_AUTH_KEY) ?: ""
+        set(value) {
+            secretStore?.putSecret(SecretStore.KEY_TAILSCALE_AUTH_KEY, value.trim())
+        }
+
+    var ddnsProvider: DdnsProvider
+        get() = DdnsProvider.fromStorageValue(prefs.getString(KEY_DDNS_PROVIDER, DdnsProvider.OFF.name))
+        set(value) = prefs.edit { putString(KEY_DDNS_PROVIDER, value.name) }
+
+    var ddnsDuckDnsDomain: String
+        get() = prefs.getString(KEY_DDNS_DUCKDNS_DOMAIN, "") ?: ""
+        set(value) = prefs.edit { putString(KEY_DDNS_DUCKDNS_DOMAIN, value.trim()) }
+
+    var ddnsDuckDnsToken: String
+        get() = secretStore?.getSecret(SecretStore.KEY_DDNS_DUCKDNS_TOKEN) ?: ""
+        set(value) {
+            secretStore?.putSecret(SecretStore.KEY_DDNS_DUCKDNS_TOKEN, value.trim())
+        }
+
+    var ddnsCloudflareZoneId: String
+        get() = prefs.getString(KEY_DDNS_CLOUDFLARE_ZONE_ID, "") ?: ""
+        set(value) = prefs.edit { putString(KEY_DDNS_CLOUDFLARE_ZONE_ID, value.trim()) }
+
+    var ddnsCloudflareRecordName: String
+        get() = prefs.getString(KEY_DDNS_CLOUDFLARE_RECORD_NAME, "") ?: ""
+        set(value) = prefs.edit { putString(KEY_DDNS_CLOUDFLARE_RECORD_NAME, value.trim()) }
+
+    var ddnsCloudflareToken: String
+        get() = secretStore?.getSecret(SecretStore.KEY_DDNS_CLOUDFLARE_TOKEN) ?: ""
+        set(value) {
+            secretStore?.putSecret(SecretStore.KEY_DDNS_CLOUDFLARE_TOKEN, value.trim())
+        }
+
+    var ddnsLastPublicIp: String
+        get() = prefs.getString(KEY_DDNS_LAST_PUBLIC_IP, "") ?: ""
+        set(value) = prefs.edit { putString(KEY_DDNS_LAST_PUBLIC_IP, value.trim()) }
+
+    var ddnsLastUpdateAtMs: Long
+        get() = prefs.getLong(KEY_DDNS_LAST_UPDATE_AT_MS, 0L)
+        set(value) = prefs.edit { putLong(KEY_DDNS_LAST_UPDATE_AT_MS, value) }
+
+    var ddnsLastUpdateStatus: String
+        get() = prefs.getString(KEY_DDNS_LAST_UPDATE_STATUS, "") ?: ""
+        set(value) = prefs.edit { putString(KEY_DDNS_LAST_UPDATE_STATUS, value) }
+
     var developerMode: Boolean
         get() = prefs.getBoolean(KEY_DEVELOPER_MODE, false)
         set(value) = prefs.edit { putBoolean(KEY_DEVELOPER_MODE, value) }
@@ -137,6 +192,15 @@ class AppPreferences internal constructor(
         private const val KEY_CLOUDFLARED_TARGET_PORT = "cloudflared_target_port"
         private const val KEY_SSH_TUNNEL_PROVIDER = "ssh_tunnel_provider"
         private const val KEY_SSH_TUNNEL_TARGET_PORT = "ssh_tunnel_target_port"
+        private const val KEY_TAILSCALE_LOGIN_SERVER = "tailscale_login_server"
+        private const val KEY_TAILSCALE_TARGET_PORT = "tailscale_target_port"
+        private const val KEY_DDNS_PROVIDER = "ddns_provider"
+        private const val KEY_DDNS_DUCKDNS_DOMAIN = "ddns_duckdns_domain"
+        private const val KEY_DDNS_CLOUDFLARE_ZONE_ID = "ddns_cloudflare_zone_id"
+        private const val KEY_DDNS_CLOUDFLARE_RECORD_NAME = "ddns_cloudflare_record_name"
+        private const val KEY_DDNS_LAST_PUBLIC_IP = "ddns_last_public_ip"
+        private const val KEY_DDNS_LAST_UPDATE_AT_MS = "ddns_last_update_at_ms"
+        private const val KEY_DDNS_LAST_UPDATE_STATUS = "ddns_last_update_status"
         private const val KEY_ALPINE_VERSION = "alpine_version"
         private const val KEY_DEVELOPER_MODE = "developer_mode"
         private const val KEY_LOGS_IN_MEMORY_ONLY = "logs_in_memory_only"

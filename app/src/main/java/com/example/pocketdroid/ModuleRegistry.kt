@@ -10,6 +10,7 @@ object ModuleRegistry {
             N8nModule(),
             SshTunnelModule(),
             CloudflareTunnelModule(),
+            TailscaleModule(),
         )
     )
 

@@ -8,12 +8,15 @@ import com.example.pocketdroid.ModuleStatus
 import com.example.pocketdroid.N8nModule
 import com.example.pocketdroid.data.BackupPreview
 import com.example.pocketdroid.data.BackupSchedule
+import com.example.pocketdroid.data.DdnsProvider
 import com.example.pocketdroid.data.LocalNetworkAddressMonitor
 import com.example.pocketdroid.data.ModulesRepository
 import com.example.pocketdroid.data.RuntimePathsInfo
 import com.example.pocketdroid.data.RuntimeRepository
 import com.example.pocketdroid.data.SettingsRepository
 import com.example.pocketdroid.data.SupervisorRepository
+import com.example.pocketdroid.network.RouteCheckResult
+import com.example.pocketdroid.network.RouteVerifier
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -50,6 +53,22 @@ data class SettingsUiState(
     val requestBackupFolderEvent: Boolean = false,
     val requestBatterySettingsEvent: Boolean = false,
     val copyTextEvent: String? = null,
+    val isVerifyingWebhook: Boolean = false,
+    val webhookVerifyResult: RouteCheckResult? = null,
+    val ddnsExpanded: Boolean = false,
+    val ddnsProvider: DdnsProvider = DdnsProvider.OFF,
+    val ddnsProviderDraft: DdnsProvider = DdnsProvider.OFF,
+    val ddnsDuckDnsDomainDraft: String = "",
+    val ddnsDuckDnsTokenDraft: String = "",
+    val ddnsCloudflareZoneIdDraft: String = "",
+    val ddnsCloudflareRecordNameDraft: String = "",
+    val ddnsCloudflareTokenDraft: String = "",
+    val ddnsHasDuckDnsToken: Boolean = false,
+    val ddnsHasCloudflareToken: Boolean = false,
+    val ddnsLastPublicIp: String = "",
+    val ddnsLastUpdateAtMs: Long = 0L,
+    val ddnsLastUpdateStatus: String = "",
+    val isUpdatingDdns: Boolean = false,
 )
 
 private enum class PendingFolderAction {
@@ -94,6 +113,16 @@ class SettingsViewModel(
                         isBackupFolderLinked = !settings.backupFolderUri.isNullOrBlank() && hasPerm,
                         backupFolderPermissionRevoked = revoked,
                         lastAutoBackupAtMs = settings.lastAutoBackupAtMs,
+                        ddnsProvider = settings.ddnsProvider,
+                        ddnsProviderDraft = if (current.isLoading) settings.ddnsProvider else current.ddnsProviderDraft,
+                        ddnsDuckDnsDomainDraft = if (current.isLoading) settings.ddnsDuckDnsDomain else current.ddnsDuckDnsDomainDraft,
+                        ddnsCloudflareZoneIdDraft = if (current.isLoading) settings.ddnsCloudflareZoneId else current.ddnsCloudflareZoneIdDraft,
+                        ddnsCloudflareRecordNameDraft = if (current.isLoading) settings.ddnsCloudflareRecordName else current.ddnsCloudflareRecordNameDraft,
+                        ddnsHasDuckDnsToken = settings.ddnsHasDuckDnsToken,
+                        ddnsHasCloudflareToken = settings.ddnsHasCloudflareToken,
+                        ddnsLastPublicIp = settings.ddnsLastPublicIp,
+                        ddnsLastUpdateAtMs = settings.ddnsLastUpdateAtMs,
+                        ddnsLastUpdateStatus = settings.ddnsLastUpdateStatus,
                     )
                 }
             }
@@ -249,6 +278,7 @@ class SettingsViewModel(
                 it.copy(
                     webhookBaseUrlDraft = draft,
                     webhookBaseUrlError = null,
+                    webhookVerifyResult = if (changed) null else it.webhookVerifyResult,
                     restartN8nNeeded = it.restartN8nNeeded || n8nActive,
                     userMessage = if (draft.isEmpty()) "Webhook address cleared" else "Webhook address saved",
                 )
@@ -265,8 +295,119 @@ class SettingsViewModel(
                 it.copy(
                     webhookBaseUrlDraft = "",
                     webhookBaseUrlError = null,
+                    webhookVerifyResult = null,
                     restartN8nNeeded = it.restartN8nNeeded || n8nActive,
                     userMessage = "Webhook address cleared",
+                )
+            }
+        }
+    }
+
+    fun onVerifyWebhookUrl() {
+        val url = _uiState.value.webhookBaseUrl.trim()
+        if (url.isEmpty() || _uiState.value.isVerifyingWebhook) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isVerifyingWebhook = true) }
+            val result = RouteVerifier.verify(url)
+            _uiState.update {
+                it.copy(
+                    isVerifyingWebhook = false,
+                    webhookVerifyResult = result,
+                )
+            }
+        }
+    }
+
+    fun onToggleDdnsExpanded() {
+        _uiState.update { it.copy(ddnsExpanded = !it.ddnsExpanded) }
+    }
+
+    fun onDdnsProviderSelected(provider: DdnsProvider) {
+        _uiState.update { it.copy(ddnsProviderDraft = provider) }
+        if (provider == DdnsProvider.OFF) {
+            viewModelScope.launch {
+                settingsRepository.setDdnsProvider(DdnsProvider.OFF)
+                _uiState.update { it.copy(userMessage = "Dynamic DNS turned off") }
+            }
+        }
+    }
+
+    fun onDdnsDuckDnsDomainChanged(draft: String) {
+        _uiState.update { it.copy(ddnsDuckDnsDomainDraft = draft) }
+    }
+
+    fun onDdnsDuckDnsTokenChanged(draft: String) {
+        _uiState.update { it.copy(ddnsDuckDnsTokenDraft = draft) }
+    }
+
+    fun onDdnsCloudflareZoneIdChanged(draft: String) {
+        _uiState.update { it.copy(ddnsCloudflareZoneIdDraft = draft) }
+    }
+
+    fun onDdnsCloudflareRecordNameChanged(draft: String) {
+        _uiState.update { it.copy(ddnsCloudflareRecordNameDraft = draft) }
+    }
+
+    fun onDdnsCloudflareTokenChanged(draft: String) {
+        _uiState.update { it.copy(ddnsCloudflareTokenDraft = draft) }
+    }
+
+    fun onSaveDdnsConfig() {
+        val state = _uiState.value
+        viewModelScope.launch {
+            settingsRepository.saveDdnsConfig(
+                provider = state.ddnsProviderDraft,
+                duckDnsDomain = state.ddnsDuckDnsDomainDraft,
+                newDuckDnsToken = state.ddnsDuckDnsTokenDraft.ifBlank { null },
+                cloudflareZoneId = state.ddnsCloudflareZoneIdDraft,
+                cloudflareRecordName = state.ddnsCloudflareRecordNameDraft,
+                newCloudflareToken = state.ddnsCloudflareTokenDraft.ifBlank { null },
+            )
+            _uiState.update {
+                it.copy(
+                    ddnsDuckDnsTokenDraft = "",
+                    ddnsCloudflareTokenDraft = "",
+                    userMessage = "Dynamic DNS settings saved",
+                )
+            }
+        }
+    }
+
+    fun onClearDdnsToken(provider: DdnsProvider) {
+        viewModelScope.launch {
+            settingsRepository.clearDdnsToken(provider)
+            _uiState.update {
+                it.copy(
+                    ddnsDuckDnsTokenDraft = if (provider == DdnsProvider.DUCKDNS) "" else it.ddnsDuckDnsTokenDraft,
+                    ddnsCloudflareTokenDraft = if (provider == DdnsProvider.CLOUDFLARE) "" else it.ddnsCloudflareTokenDraft,
+                    userMessage = "Cleared saved ${provider.label} token",
+                )
+            }
+        }
+    }
+
+    fun onUpdateDdnsNow() {
+        if (_uiState.value.isUpdatingDdns) return
+        val state = _uiState.value
+        viewModelScope.launch {
+            _uiState.update { it.copy(isUpdatingDdns = true) }
+            if (state.ddnsProviderDraft != DdnsProvider.OFF) {
+                settingsRepository.saveDdnsConfig(
+                    provider = state.ddnsProviderDraft,
+                    duckDnsDomain = state.ddnsDuckDnsDomainDraft,
+                    newDuckDnsToken = state.ddnsDuckDnsTokenDraft.ifBlank { null },
+                    cloudflareZoneId = state.ddnsCloudflareZoneIdDraft,
+                    cloudflareRecordName = state.ddnsCloudflareRecordNameDraft,
+                    newCloudflareToken = state.ddnsCloudflareTokenDraft.ifBlank { null },
+                )
+            }
+            val result = settingsRepository.runDdnsUpdateNow()
+            _uiState.update {
+                it.copy(
+                    isUpdatingDdns = false,
+                    ddnsDuckDnsTokenDraft = "",
+                    ddnsCloudflareTokenDraft = "",
+                    userMessage = result.statusMessage,
                 )
             }
         }

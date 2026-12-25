@@ -9,6 +9,10 @@ import com.example.pocketdroid.ModuleStatus
 import com.example.pocketdroid.N8nModule
 import com.example.pocketdroid.SshTunnelModule
 import com.example.pocketdroid.SupervisorService
+import com.example.pocketdroid.TailscaleModule
+import com.example.pocketdroid.network.RouteCheckKind
+import com.example.pocketdroid.network.RouteCheckResult
+import com.example.pocketdroid.network.RouteVerifier
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -29,6 +33,7 @@ data class ModuleInfo(
     val isInstalled: Boolean = status != ModuleStatus.NOT_INSTALLED,
     val canOpen: Boolean = status == ModuleStatus.RUNNING,
     val publicUrl: String? = null,
+    val authUrl: String? = null,
     val statusDetail: String? = null,
     val waitingReason: String? = null,
     val typicalMemoryLabel: String = "",
@@ -54,6 +59,12 @@ data class SshTunnelConfig(
     val targetPort: Int = N8nModule.DEFAULT_PORT,
 )
 
+data class TailscaleConfig(
+    val loginServer: String = "",
+    val targetPort: Int = N8nModule.DEFAULT_PORT,
+    val hasAuthKey: Boolean = false,
+)
+
 class ModulesRepository(
     private val supervisorRepository: SupervisorRepository,
     private val preferences: AppPreferences? = null,
@@ -77,6 +88,7 @@ class ModulesRepository(
                 isInstalled = module.isInstalled(),
                 canOpen = module.canOpenInBrowser(),
                 publicUrl = module.publicUrl,
+                authUrl = module.authUrl,
                 statusDetail = waiting ?: module.statusDetail,
                 waitingReason = waiting,
                 typicalMemoryLabel = module.typicalMemoryLabel,
@@ -136,6 +148,44 @@ class ModulesRepository(
         prefs.sshTunnelProvider = SshTunnelModule.normalizeProvider(provider)
         prefs.sshTunnelTargetPort = targetPort.coerceIn(1, 65535)
         refreshModules()
+    }
+
+    suspend fun getTailscaleConfig(): TailscaleConfig = withContext(Dispatchers.IO) {
+        TailscaleConfig(
+            loginServer = preferences?.tailscaleLoginServer.orEmpty(),
+            targetPort = preferences?.tailscaleTargetPort ?: N8nModule.DEFAULT_PORT,
+            hasAuthKey = preferences?.tailscaleAuthKey?.isNotBlank() == true,
+        )
+    }
+
+    suspend fun saveTailscaleConfig(
+        loginServer: String,
+        targetPort: Int,
+        newAuthKey: String?,
+    ) = withContext(Dispatchers.IO) {
+        val prefs = preferences ?: return@withContext
+        prefs.tailscaleLoginServer = loginServer.trim()
+        prefs.tailscaleTargetPort = targetPort.coerceIn(1, 65535)
+        if (newAuthKey != null) {
+            prefs.tailscaleAuthKey = newAuthKey.trim()
+        }
+        refreshModules()
+    }
+
+    suspend fun clearTailscaleAuthKey() = withContext(Dispatchers.IO) {
+        preferences?.tailscaleAuthKey = ""
+        refreshModules()
+    }
+
+    suspend fun verifyModuleRoute(moduleId: String, url: String): RouteCheckResult {
+        if (moduleId == TailscaleModule.MODULE_ID) {
+            val tsModule = ModuleRegistry.findById(TailscaleModule.MODULE_ID) as? TailscaleModule
+            return tsModule?.verifyTailscale() ?: RouteCheckResult(
+                kind = RouteCheckKind.CONNECTION_FAILED,
+                summary = "Tailscale module not available",
+            )
+        }
+        return RouteVerifier.verify(url)
     }
 
     suspend fun installModule(moduleId: String): Result<Unit> = withContext(Dispatchers.IO) {
@@ -225,6 +275,7 @@ class ModulesRepository(
 
         private fun defaultPhaseLabel(moduleId: String): String = when (moduleId) {
             N8nModule.MODULE_ID -> "Preparing Node.js…"
+            TailscaleModule.MODULE_ID -> "Installing tailscale…"
             else -> "Installing…"
         }
 

@@ -26,6 +26,7 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
@@ -50,9 +51,13 @@ import com.example.pocketdroid.CloudflareTunnelModule
 import com.example.pocketdroid.ModuleStatus
 import com.example.pocketdroid.N8nModule
 import com.example.pocketdroid.SshTunnelModule
+import com.example.pocketdroid.TailscaleModule
 import com.example.pocketdroid.data.ModuleInfo
 import com.example.pocketdroid.data.ModuleInstallProgress
+import com.example.pocketdroid.network.RouteCheckKind
+import com.example.pocketdroid.network.RouteCheckResult
 import com.example.pocketdroid.runtime.DownloadProgressTracker
+import com.example.pocketdroid.ui.components.BadgeTone
 import com.example.pocketdroid.ui.components.EmptyStateCard
 import com.example.pocketdroid.ui.components.ErrorBanner
 import com.example.pocketdroid.ui.components.LabeledSwitchRow
@@ -130,6 +135,14 @@ fun ModulesRoute(
         onSshPortDraftChanged = viewModel::onSshPortDraftChanged,
         onSaveSshConfig = viewModel::onSaveSshConfig,
         onDismissSshDialog = viewModel::onDismissSshDialog,
+        onVerifyModuleUrl = viewModel::onVerifyModuleUrl,
+        onOpenTailscaleConfig = viewModel::onOpenTailscaleConfig,
+        onTailscaleLoginServerDraftChanged = viewModel::onTailscaleLoginServerDraftChanged,
+        onTailscalePortDraftChanged = viewModel::onTailscalePortDraftChanged,
+        onTailscaleAuthKeyDraftChanged = viewModel::onTailscaleAuthKeyDraftChanged,
+        onSaveTailscaleConfig = viewModel::onSaveTailscaleConfig,
+        onClearTailscaleAuthKey = viewModel::onClearTailscaleAuthKey,
+        onDismissTailscaleDialog = viewModel::onDismissTailscaleDialog,
         onDismissError = viewModel::onErrorDismissed,
         modifier = modifier,
     )
@@ -150,6 +163,7 @@ fun ModulesContent(
     onOpenUrl: (String) -> Unit = {},
     onCopyUrl: (String) -> Unit = {},
     onShareUrl: (String) -> Unit = {},
+    onVerifyModuleUrl: (String, String) -> Unit = { _, _ -> },
     onOpenTunnelConfig: () -> Unit = {},
     onTunnelPortDraftChanged: (String) -> Unit = {},
     onTunnelTokenDraftChanged: (String) -> Unit = {},
@@ -161,6 +175,13 @@ fun ModulesContent(
     onSshPortDraftChanged: (String) -> Unit = {},
     onSaveSshConfig: () -> Unit = {},
     onDismissSshDialog: () -> Unit = {},
+    onOpenTailscaleConfig: () -> Unit = {},
+    onTailscaleLoginServerDraftChanged: (String) -> Unit = {},
+    onTailscalePortDraftChanged: (String) -> Unit = {},
+    onTailscaleAuthKeyDraftChanged: (String) -> Unit = {},
+    onSaveTailscaleConfig: () -> Unit = {},
+    onClearTailscaleAuthKey: () -> Unit = {},
+    onDismissTailscaleDialog: () -> Unit = {},
 ) {
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -200,6 +221,8 @@ fun ModulesContent(
                     ModuleCard(
                         module = module,
                         installProgress = uiState.installProgress[module.id],
+                        routeCheck = uiState.routeChecks[module.id],
+                        isVerifyingRoute = module.id in uiState.verifyingModuleIds,
                         developerMode = developerMode,
                         onToggleEnabled = { enabled -> onToggleEnabled(module.id, enabled) },
                         onInstall = { onInstallModule(module.id) },
@@ -210,9 +233,11 @@ fun ModulesContent(
                         onOpenUrl = onOpenUrl,
                         onCopyUrl = onCopyUrl,
                         onShareUrl = onShareUrl,
+                        onVerifyUrl = { url -> onVerifyModuleUrl(module.id, url) },
                         onConfigure = when (module.id) {
                             CloudflareTunnelModule.MODULE_ID -> onOpenTunnelConfig
                             SshTunnelModule.MODULE_ID -> onOpenSshConfig
+                            TailscaleModule.MODULE_ID -> onOpenTailscaleConfig
                             else -> null
                         },
                     )
@@ -349,12 +374,92 @@ fun ModulesContent(
             },
         )
     }
+
+    if (uiState.tailscaleDialogOpen) {
+        AlertDialog(
+            onDismissRequest = onDismissTailscaleDialog,
+            title = { Text(text = if (developerMode) "Configure Tailscale" else "Private Access Options") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = "Runs Tailscale inside Alpine with userspace networking (no root, no Android VPN slot). Optional Headscale login server and auth key are stored securely on this phone.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = uiState.tailscalePortDraft,
+                        onValueChange = onTailscalePortDraftChanged,
+                        label = { Text(text = if (developerMode) "Local target port" else "App port") },
+                        placeholder = { Text(text = "5678") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = uiState.tailscaleLoginServerDraft,
+                        onValueChange = onTailscaleLoginServerDraftChanged,
+                        label = { Text(text = "Custom login server (optional)") },
+                        placeholder = { Text(text = "https://headscale.example.com") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = uiState.tailscaleAuthKeyDraft,
+                        onValueChange = onTailscaleAuthKeyDraftChanged,
+                        label = {
+                            Text(
+                                text = if (uiState.tailscaleHasSavedAuthKey) {
+                                    "Replace auth key (optional)"
+                                } else {
+                                    "Auth key (optional)"
+                                },
+                            )
+                        },
+                        supportingText = {
+                            Text(
+                                text = when {
+                                    uiState.tailscaleError != null -> uiState.tailscaleError
+                                    uiState.tailscaleHasSavedAuthKey -> "Encrypted in Android Keystore. Leave blank to keep it."
+                                    else -> "Optional. Leave blank to sign in via browser."
+                                },
+                            )
+                        },
+                        isError = uiState.tailscaleError != null,
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (uiState.tailscaleHasSavedAuthKey) {
+                        TextButton(onClick = onClearTailscaleAuthKey) {
+                            Text(text = "Clear saved auth key")
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = onSaveTailscaleConfig,
+                    enabled = uiState.tailscaleError == null,
+                ) {
+                    Text(text = "Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissTailscaleDialog) {
+                    Text(text = "Cancel")
+                }
+            },
+        )
+    }
 }
 
 @Composable
 private fun ModuleCard(
     module: ModuleInfo,
     installProgress: ModuleInstallProgress?,
+    routeCheck: RouteCheckResult?,
+    isVerifyingRoute: Boolean,
     developerMode: Boolean,
     onToggleEnabled: (Boolean) -> Unit,
     onInstall: () -> Unit,
@@ -365,6 +470,7 @@ private fun ModuleCard(
     onOpenUrl: (String) -> Unit,
     onCopyUrl: (String) -> Unit,
     onShareUrl: (String) -> Unit,
+    onVerifyUrl: (String) -> Unit,
     onConfigure: (() -> Unit)?,
 ) {
     val presentation = EverydayPresentation.describeModule(module, developerMode)
@@ -415,6 +521,15 @@ private fun ModuleCard(
             switchContentDescription = "Enable ${presentation.title}",
         )
 
+        if (module.authUrl != null) {
+            TonalActionButton(
+                text = "Sign in to Tailscale",
+                onClick = { onOpenUrl(module.authUrl) },
+                icon = Icons.Outlined.OpenInBrowser,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
         if (module.publicUrl != null) {
             Surface(
                 color = MaterialTheme.colorScheme.secondaryContainer,
@@ -449,11 +564,39 @@ private fun ModuleCard(
                             modifier = Modifier.weight(1f),
                         )
                     }
+                    OutlinedActionButton(
+                        text = if (isVerifyingRoute) "Verifying…" else "Verify",
+                        onClick = { onVerifyUrl(module.publicUrl) },
+                        enabled = !isVerifyingRoute,
+                        icon = Icons.Outlined.VerifiedUser,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (isVerifyingRoute) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                    if (routeCheck != null) {
+                        StatusBadge(
+                            label = if (routeCheck.isReachable) "Reachable" else "Check failed",
+                            tone = if (routeCheck.isReachable) BadgeTone.PRIMARY else BadgeTone.ERROR,
+                        )
+                        Text(
+                            text = routeCheck.summary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (routeCheck.isReachable) {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.error
+                            },
+                        )
+                    }
                     Text(
-                        text = if (developerMode) {
-                            "Tip: For HTTPS n8n webhooks, copy this link into Settings → Address for webhook links."
-                        } else {
-                            "Tip: Paste this link in Settings → Custom web address if your workflows use webhooks."
+                        text = when {
+                            module.id == TailscaleModule.MODULE_ID ->
+                                "Use this 100.x.y.z link from other devices on your Tailscale network."
+                            developerMode ->
+                                "Tip: For HTTPS n8n webhooks, copy this link into Settings → Address for webhook links."
+                            else ->
+                                "Tip: Paste this link in Settings → Custom web address if your workflows use webhooks."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -622,6 +765,25 @@ private fun ModulesPreview() {
                         isInstalled = false,
                         typicalMemoryLabel = "~45–75 MB RAM",
                         typicalCpuLabel = "Low CPU",
+                    ),
+                    ModuleInfo(
+                        id = TailscaleModule.MODULE_ID,
+                        displayName = "Tailscale",
+                        port = 5678,
+                        enabled = true,
+                        status = ModuleStatus.RUNNING,
+                        isInstalled = true,
+                        publicUrl = "http://100.64.12.34:5678",
+                        typicalMemoryLabel = "~50–80 MB RAM",
+                        typicalCpuLabel = "Low CPU",
+                    ),
+                ),
+                routeChecks = mapOf(
+                    TailscaleModule.MODULE_ID to RouteCheckResult(
+                        kind = RouteCheckKind.OK,
+                        summary = "Tailnet connected & local app OK (124 ms) — open 100.x link from another device",
+                        httpCode = 200,
+                        latencyMs = 124L,
                     ),
                 ),
             ),

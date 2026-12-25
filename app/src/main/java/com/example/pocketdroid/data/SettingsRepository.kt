@@ -21,6 +21,15 @@ data class AppSettings(
     val backupFolderUri: String? = null,
     val backupFolderLabel: String? = null,
     val lastAutoBackupAtMs: Long = 0L,
+    val ddnsProvider: DdnsProvider = DdnsProvider.OFF,
+    val ddnsDuckDnsDomain: String = "",
+    val ddnsCloudflareZoneId: String = "",
+    val ddnsCloudflareRecordName: String = "",
+    val ddnsHasDuckDnsToken: Boolean = false,
+    val ddnsHasCloudflareToken: Boolean = false,
+    val ddnsLastPublicIp: String = "",
+    val ddnsLastUpdateAtMs: Long = 0L,
+    val ddnsLastUpdateStatus: String = "",
 )
 
 class SettingsRepository(
@@ -90,6 +99,56 @@ class SettingsRepository(
         return BackupFolderPermissions.hasReadWritePermission(ctx, uriString)
     }
 
+    suspend fun saveDdnsConfig(
+        provider: DdnsProvider,
+        duckDnsDomain: String,
+        newDuckDnsToken: String?,
+        cloudflareZoneId: String,
+        cloudflareRecordName: String,
+        newCloudflareToken: String?,
+    ) = withContext(Dispatchers.IO) {
+        preferences.ddnsProvider = provider
+        preferences.ddnsDuckDnsDomain = duckDnsDomain.trim()
+        if (!newDuckDnsToken.isNullOrBlank()) {
+            preferences.ddnsDuckDnsToken = newDuckDnsToken.trim()
+        }
+        preferences.ddnsCloudflareZoneId = cloudflareZoneId.trim()
+        preferences.ddnsCloudflareRecordName = cloudflareRecordName.trim()
+        if (!newCloudflareToken.isNullOrBlank()) {
+            preferences.ddnsCloudflareToken = newCloudflareToken.trim()
+        }
+        appContext?.let { DynamicDnsScheduler.sync(it, provider) }
+        _settings.value = readCurrentSettings()
+    }
+
+    suspend fun setDdnsProvider(provider: DdnsProvider) = withContext(Dispatchers.IO) {
+        preferences.ddnsProvider = provider
+        appContext?.let { DynamicDnsScheduler.sync(it, provider) }
+        _settings.value = readCurrentSettings()
+    }
+
+    suspend fun clearDdnsToken(provider: DdnsProvider) = withContext(Dispatchers.IO) {
+        when (provider) {
+            DdnsProvider.DUCKDNS -> preferences.ddnsDuckDnsToken = ""
+            DdnsProvider.CLOUDFLARE -> preferences.ddnsCloudflareToken = ""
+            DdnsProvider.OFF -> Unit
+        }
+        _settings.value = readCurrentSettings()
+    }
+
+    suspend fun runDdnsUpdateNow(): DdnsUpdateResult = withContext(Dispatchers.IO) {
+        val ctx = appContext ?: return@withContext DdnsUpdateResult(
+            updated = false,
+            skippedUnchanged = false,
+            ip = null,
+            statusMessage = "App context unavailable",
+            isError = true,
+        )
+        val result = DynamicDnsUpdater.runOnce(ctx, force = true)
+        _settings.value = readCurrentSettings()
+        result
+    }
+
     suspend fun refreshFromPreferences() = withContext(Dispatchers.IO) {
         _settings.value = readCurrentSettings()
     }
@@ -132,5 +191,14 @@ class SettingsRepository(
         backupFolderUri = preferences.backupFolderUri,
         backupFolderLabel = preferences.backupFolderLabel,
         lastAutoBackupAtMs = preferences.lastAutoBackupAtMs,
+        ddnsProvider = preferences.ddnsProvider,
+        ddnsDuckDnsDomain = preferences.ddnsDuckDnsDomain,
+        ddnsCloudflareZoneId = preferences.ddnsCloudflareZoneId,
+        ddnsCloudflareRecordName = preferences.ddnsCloudflareRecordName,
+        ddnsHasDuckDnsToken = preferences.ddnsDuckDnsToken.isNotBlank(),
+        ddnsHasCloudflareToken = preferences.ddnsCloudflareToken.isNotBlank(),
+        ddnsLastPublicIp = preferences.ddnsLastPublicIp,
+        ddnsLastUpdateAtMs = preferences.ddnsLastUpdateAtMs,
+        ddnsLastUpdateStatus = preferences.ddnsLastUpdateStatus,
     )
 }

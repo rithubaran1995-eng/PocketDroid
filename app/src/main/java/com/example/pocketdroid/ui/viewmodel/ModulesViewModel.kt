@@ -5,10 +5,12 @@ import androidx.lifecycle.viewModelScope
 import com.example.pocketdroid.CloudflareTunnelModule
 import com.example.pocketdroid.ModuleStatus
 import com.example.pocketdroid.SshTunnelModule
+import com.example.pocketdroid.TailscaleModule
 import com.example.pocketdroid.data.ModuleInfo
 import com.example.pocketdroid.data.ModuleInstallProgress
 import com.example.pocketdroid.data.ModulesRepository
 import com.example.pocketdroid.data.SupervisorRepository
+import com.example.pocketdroid.network.RouteCheckResult
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -35,6 +37,14 @@ data class ModulesUiState(
     val sshProviderDraft: String = SshTunnelModule.PROVIDER_PINGGY,
     val sshPortDraft: String = "5678",
     val sshError: String? = null,
+    val tailscaleDialogOpen: Boolean = false,
+    val tailscaleLoginServerDraft: String = "",
+    val tailscalePortDraft: String = "5678",
+    val tailscaleAuthKeyDraft: String = "",
+    val tailscaleHasSavedAuthKey: Boolean = false,
+    val tailscaleError: String? = null,
+    val routeChecks: Map<String, RouteCheckResult> = emptyMap(),
+    val verifyingModuleIds: Set<String> = emptySet(),
 )
 
 class ModulesViewModel(
@@ -295,6 +305,121 @@ class ModulesViewModel(
             it.copy(
                 sshDialogOpen = false,
                 sshError = null,
+            )
+        }
+    }
+
+    fun onVerifyModuleUrl(moduleId: String, url: String) {
+        if (moduleId in _uiState.value.verifyingModuleIds) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(verifyingModuleIds = it.verifyingModuleIds + moduleId)
+            }
+            val result = modulesRepository.verifyModuleRoute(moduleId, url)
+            _uiState.update {
+                it.copy(
+                    verifyingModuleIds = it.verifyingModuleIds - moduleId,
+                    routeChecks = it.routeChecks + (moduleId to result),
+                )
+            }
+        }
+    }
+
+    fun onOpenTailscaleConfig() {
+        viewModelScope.launch {
+            val config = modulesRepository.getTailscaleConfig()
+            _uiState.update {
+                it.copy(
+                    tailscaleDialogOpen = true,
+                    tailscaleLoginServerDraft = config.loginServer,
+                    tailscalePortDraft = config.targetPort.toString(),
+                    tailscaleAuthKeyDraft = "",
+                    tailscaleHasSavedAuthKey = config.hasAuthKey,
+                    tailscaleError = null,
+                )
+            }
+        }
+    }
+
+    fun onTailscaleLoginServerDraftChanged(draft: String) {
+        _uiState.update {
+            it.copy(
+                tailscaleLoginServerDraft = draft,
+                tailscaleError = TailscaleModule.validateLoginServer(draft)
+                    ?: TailscaleModule.validateTargetPort(it.tailscalePortDraft),
+            )
+        }
+    }
+
+    fun onTailscalePortDraftChanged(draft: String) {
+        _uiState.update {
+            it.copy(
+                tailscalePortDraft = draft,
+                tailscaleError = TailscaleModule.validateTargetPort(draft)
+                    ?: TailscaleModule.validateLoginServer(it.tailscaleLoginServerDraft),
+            )
+        }
+    }
+
+    fun onTailscaleAuthKeyDraftChanged(draft: String) {
+        _uiState.update { it.copy(tailscaleAuthKeyDraft = draft) }
+    }
+
+    fun onSaveTailscaleConfig() {
+        val state = _uiState.value
+        val error = TailscaleModule.validateLoginServer(state.tailscaleLoginServerDraft)
+            ?: TailscaleModule.validateTargetPort(state.tailscalePortDraft)
+        if (error != null) {
+            _uiState.update { it.copy(tailscaleError = error) }
+            return
+        }
+        val port = state.tailscalePortDraft.trim().toInt()
+        val server = state.tailscaleLoginServerDraft.trim()
+        val newAuthKey = state.tailscaleAuthKeyDraft.trim().ifEmpty { null }
+        val active = state.modules.any {
+            it.id == TailscaleModule.MODULE_ID &&
+                (it.status == ModuleStatus.RUNNING || it.status == ModuleStatus.STARTING)
+        }
+        viewModelScope.launch {
+            modulesRepository.saveTailscaleConfig(
+                loginServer = server,
+                targetPort = port,
+                newAuthKey = newAuthKey,
+            )
+            _uiState.update {
+                it.copy(
+                    tailscaleDialogOpen = false,
+                    tailscaleAuthKeyDraft = "",
+                    tailscaleError = null,
+                    userMessage = if (active) {
+                        "Tailscale options saved. Restart Private Access to apply."
+                    } else {
+                        "Tailscale options saved"
+                    },
+                )
+            }
+        }
+    }
+
+    fun onClearTailscaleAuthKey() {
+        viewModelScope.launch {
+            modulesRepository.clearTailscaleAuthKey()
+            _uiState.update {
+                it.copy(
+                    tailscaleAuthKeyDraft = "",
+                    tailscaleHasSavedAuthKey = false,
+                    userMessage = "Cleared saved Tailscale auth key",
+                )
+            }
+        }
+    }
+
+    fun onDismissTailscaleDialog() {
+        _uiState.update {
+            it.copy(
+                tailscaleDialogOpen = false,
+                tailscaleAuthKeyDraft = "",
+                tailscaleError = null,
             )
         }
     }

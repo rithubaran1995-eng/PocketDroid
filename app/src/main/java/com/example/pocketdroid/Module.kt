@@ -28,6 +28,8 @@ interface Module {
         get() = true
     val publicUrl: String?
         get() = null
+    val authUrl: String?
+        get() = null
     val statusDetail: String?
         get() = null
     val startupGraceMs: Long

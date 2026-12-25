@@ -25,6 +25,8 @@ import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.BatterySaver
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Refresh
@@ -34,6 +36,7 @@ import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -48,12 +51,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.pocketdroid.data.BackupBundle
 import com.example.pocketdroid.data.BackupFormat
 import com.example.pocketdroid.data.BackupSchedule
+import com.example.pocketdroid.data.DdnsProvider
 import com.example.pocketdroid.data.RuntimePathsInfo
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -153,6 +158,17 @@ fun SettingsRoute(
         onWebhookUrlDraftChanged = viewModel::onWebhookUrlDraftChanged,
         onSaveWebhookUrl = viewModel::onSaveWebhookUrl,
         onClearWebhookUrl = viewModel::onClearWebhookUrl,
+        onVerifyWebhookUrl = viewModel::onVerifyWebhookUrl,
+        onToggleDdnsExpanded = viewModel::onToggleDdnsExpanded,
+        onDdnsProviderSelected = viewModel::onDdnsProviderSelected,
+        onDdnsDuckDnsDomainChanged = viewModel::onDdnsDuckDnsDomainChanged,
+        onDdnsDuckDnsTokenChanged = viewModel::onDdnsDuckDnsTokenChanged,
+        onDdnsCloudflareZoneIdChanged = viewModel::onDdnsCloudflareZoneIdChanged,
+        onDdnsCloudflareRecordNameChanged = viewModel::onDdnsCloudflareRecordNameChanged,
+        onDdnsCloudflareTokenChanged = viewModel::onDdnsCloudflareTokenChanged,
+        onSaveDdnsConfig = viewModel::onSaveDdnsConfig,
+        onClearDdnsToken = viewModel::onClearDdnsToken,
+        onUpdateDdnsNow = viewModel::onUpdateDdnsNow,
         onRestartN8n = viewModel::onRestartN8n,
         onNodeHeapChanged = viewModel::onNodeHeapChanged,
         onBackupN8nData = viewModel::onBackUpN8nDataClicked,
@@ -197,6 +213,17 @@ fun SettingsContent(
     onWebhookUrlDraftChanged: (String) -> Unit = {},
     onSaveWebhookUrl: () -> Unit = {},
     onClearWebhookUrl: () -> Unit = {},
+    onVerifyWebhookUrl: () -> Unit = {},
+    onToggleDdnsExpanded: () -> Unit = {},
+    onDdnsProviderSelected: (DdnsProvider) -> Unit = {},
+    onDdnsDuckDnsDomainChanged: (String) -> Unit = {},
+    onDdnsDuckDnsTokenChanged: (String) -> Unit = {},
+    onDdnsCloudflareZoneIdChanged: (String) -> Unit = {},
+    onDdnsCloudflareRecordNameChanged: (String) -> Unit = {},
+    onDdnsCloudflareTokenChanged: (String) -> Unit = {},
+    onSaveDdnsConfig: () -> Unit = {},
+    onClearDdnsToken: (DdnsProvider) -> Unit = {},
+    onUpdateDdnsNow: () -> Unit = {},
     onRestartN8n: () -> Unit = {},
     onBackupN8nData: () -> Unit = {},
     onExportBackupToPhone: () -> Unit = {},
@@ -335,6 +362,35 @@ fun SettingsContent(
                     )
                 }
 
+                if (uiState.webhookBaseUrl.isNotBlank()) {
+                    OutlinedActionButton(
+                        text = if (uiState.isVerifyingWebhook) "Verifying…" else "Verify",
+                        onClick = onVerifyWebhookUrl,
+                        enabled = !uiState.isVerifyingWebhook,
+                        icon = Icons.Outlined.VerifiedUser,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (uiState.isVerifyingWebhook) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                    val verifyResult = uiState.webhookVerifyResult
+                    if (verifyResult != null) {
+                        StatusBadge(
+                            label = if (verifyResult.isReachable) "Reachable" else "Check failed",
+                            tone = if (verifyResult.isReachable) BadgeTone.PRIMARY else BadgeTone.ERROR,
+                        )
+                        Text(
+                            text = verifyResult.summary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (verifyResult.isReachable) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.error
+                            },
+                        )
+                    }
+                }
+
                 if (uiState.restartN8nNeeded) {
                     Surface(
                         color = MaterialTheme.colorScheme.secondaryContainer,
@@ -357,6 +413,200 @@ fun SettingsContent(
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                TextButton(
+                    onClick = onToggleDdnsExpanded,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Dynamic DNS (Optional)",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            StatusBadge(
+                                label = uiState.ddnsProvider.label,
+                                tone = if (uiState.ddnsProvider == DdnsProvider.OFF) {
+                                    BadgeTone.NEUTRAL
+                                } else {
+                                    BadgeTone.PRIMARY
+                                },
+                            )
+                            Icon(
+                                imageVector = if (uiState.ddnsExpanded) {
+                                    Icons.Outlined.ExpandLess
+                                } else {
+                                    Icons.Outlined.ExpandMore
+                                },
+                                contentDescription = if (uiState.ddnsExpanded) "Collapse Dynamic DNS" else "Expand Dynamic DNS",
+                            )
+                        }
+                    }
+                }
+
+                if (uiState.ddnsExpanded) {
+                    Text(
+                        text = "For home Wi-Fi with a public IP only — Dynamic DNS does not bypass mobile CGNAT; use Private Access or Cloudflare Link instead.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(DdnsProvider.entries) { provider ->
+                            FilterChip(
+                                selected = uiState.ddnsProviderDraft == provider,
+                                onClick = { onDdnsProviderSelected(provider) },
+                                label = { Text(text = provider.label) },
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                            )
+                        }
+                    }
+                    when (uiState.ddnsProviderDraft) {
+                        DdnsProvider.DUCKDNS -> {
+                            OutlinedTextField(
+                                value = uiState.ddnsDuckDnsDomainDraft,
+                                onValueChange = onDdnsDuckDnsDomainChanged,
+                                label = { Text(text = "DuckDNS subdomain") },
+                                placeholder = { Text(text = "myserver") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            OutlinedTextField(
+                                value = uiState.ddnsDuckDnsTokenDraft,
+                                onValueChange = onDdnsDuckDnsTokenChanged,
+                                label = {
+                                    Text(
+                                        text = if (uiState.ddnsHasDuckDnsToken) {
+                                            "Replace DuckDNS token (optional)"
+                                        } else {
+                                            "DuckDNS token"
+                                        },
+                                    )
+                                },
+                                supportingText = {
+                                    Text(
+                                        text = if (uiState.ddnsHasDuckDnsToken) {
+                                            "Encrypted in Android Keystore. Leave blank to keep it."
+                                        } else {
+                                            "Stored encrypted in Android Keystore (excluded from backups)."
+                                        },
+                                    )
+                                },
+                                singleLine = true,
+                                visualTransformation = PasswordVisualTransformation(),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            if (uiState.ddnsHasDuckDnsToken) {
+                                TextButton(onClick = { onClearDdnsToken(DdnsProvider.DUCKDNS) }) {
+                                    Text(text = "Clear DuckDNS token")
+                                }
+                            }
+                        }
+                        DdnsProvider.CLOUDFLARE -> {
+                            OutlinedTextField(
+                                value = uiState.ddnsCloudflareZoneIdDraft,
+                                onValueChange = onDdnsCloudflareZoneIdChanged,
+                                label = { Text(text = "Cloudflare Zone ID") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            OutlinedTextField(
+                                value = uiState.ddnsCloudflareRecordNameDraft,
+                                onValueChange = onDdnsCloudflareRecordNameChanged,
+                                label = { Text(text = "DNS A record name") },
+                                placeholder = { Text(text = "n8n.example.com") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            OutlinedTextField(
+                                value = uiState.ddnsCloudflareTokenDraft,
+                                onValueChange = onDdnsCloudflareTokenChanged,
+                                label = {
+                                    Text(
+                                        text = if (uiState.ddnsHasCloudflareToken) {
+                                            "Replace API token (optional)"
+                                        } else {
+                                            "Cloudflare API token"
+                                        },
+                                    )
+                                },
+                                supportingText = {
+                                    Text(
+                                        text = if (uiState.ddnsHasCloudflareToken) {
+                                            "Encrypted in Android Keystore. DNS-only A record (proxied: false)."
+                                        } else {
+                                            "Needs Zone DNS Edit scope. Stored in Android Keystore."
+                                        },
+                                    )
+                                },
+                                singleLine = true,
+                                visualTransformation = PasswordVisualTransformation(),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            if (uiState.ddnsHasCloudflareToken) {
+                                TextButton(onClick = { onClearDdnsToken(DdnsProvider.CLOUDFLARE) }) {
+                                    Text(text = "Clear Cloudflare token")
+                                }
+                            }
+                        }
+                        DdnsProvider.OFF -> Unit
+                    }
+
+                    if (uiState.ddnsProviderDraft != DdnsProvider.OFF) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            TonalActionButton(
+                                text = "Save",
+                                onClick = onSaveDdnsConfig,
+                                modifier = Modifier.weight(1f),
+                            )
+                            OutlinedActionButton(
+                                text = if (uiState.isUpdatingDdns) "Updating…" else "Update Now",
+                                onClick = onUpdateDdnsNow,
+                                enabled = !uiState.isUpdatingDdns,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+
+                    if (uiState.isUpdatingDdns) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                    if (uiState.ddnsLastPublicIp.isNotBlank() || uiState.ddnsLastUpdateStatus.isNotBlank()) {
+                        val fmt = remember { SimpleDateFormat("MMM d, HH:mm", Locale.US) }
+                        val timeText = if (uiState.ddnsLastUpdateAtMs > 0L) {
+                            " • ${fmt.format(Date(uiState.ddnsLastUpdateAtMs))}"
+                        } else {
+                            ""
+                        }
+                        Text(
+                            text = buildString {
+                                if (uiState.ddnsLastPublicIp.isNotBlank()) {
+                                    append("IP: ${uiState.ddnsLastPublicIp}")
+                                }
+                                if (uiState.ddnsLastUpdateStatus.isNotBlank()) {
+                                    if (isNotEmpty()) append(" • ")
+                                    append(uiState.ddnsLastUpdateStatus)
+                                }
+                                append(timeText)
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }

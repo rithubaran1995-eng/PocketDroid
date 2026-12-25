@@ -367,7 +367,14 @@ class SupervisorService : Service() {
                         state.startRequestedAtMs
                     }
                     val elapsedMs = now - referenceStartMs
-                    if (!isStartupGraceExpired(referenceStartMs, now, module.startupGraceMs)) {
+                    if (module.authUrl != null) {
+                        // Pause startup-grace timeout while waiting for interactive browser sign-in.
+                        state.startRequestedAtMs = now
+                        if (state.healthyOnce) {
+                            state.unhealthySinceMs = now
+                        }
+                        logDebug("Module ${module.id} awaiting interactive sign-in")
+                    } else if (!isStartupGraceExpired(referenceStartMs, now, module.startupGraceMs)) {
                         logDebug(
                             "Module ${module.id} is starting/warming up (${elapsedMs / 1000}s / ${module.startupGraceMs / 1000}s grace)"
                         )

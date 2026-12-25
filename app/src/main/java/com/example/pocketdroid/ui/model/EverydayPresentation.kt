@@ -5,6 +5,7 @@ import com.example.pocketdroid.LogStore
 import com.example.pocketdroid.ModuleStatus
 import com.example.pocketdroid.N8nModule
 import com.example.pocketdroid.SshTunnelModule
+import com.example.pocketdroid.TailscaleModule
 import com.example.pocketdroid.data.BackupBundle
 import com.example.pocketdroid.data.ModuleInfo
 import com.example.pocketdroid.runtime.RootfsEntry
@@ -74,6 +75,7 @@ object EverydayPresentation {
         N8nModule.MODULE_ID -> "n8n Automation"
         SshTunnelModule.MODULE_ID -> "Instant Web Link"
         CloudflareTunnelModule.MODULE_ID -> "Cloudflare Link"
+        TailscaleModule.MODULE_ID -> "Private Access (Tailscale)"
         else -> fallbackName
     }
 
@@ -81,6 +83,7 @@ object EverydayPresentation {
         N8nModule.MODULE_ID -> "Run automated workflows and schedules"
         SshTunnelModule.MODULE_ID -> "Access your server securely from anywhere"
         CloudflareTunnelModule.MODULE_ID -> "Connect your own custom domain"
+        TailscaleModule.MODULE_ID -> "Reach your server privately from your own devices without opening ports"
         else -> "Additional server app"
     }
 
@@ -102,6 +105,9 @@ object EverydayPresentation {
         } else {
             when {
                 !module.waitingReason.isNullOrBlank() -> module.waitingReason
+                module.authUrl != null && module.status == ModuleStatus.STARTING -> "Sign in required to connect"
+                module.status == ModuleStatus.RUNNING && module.id == TailscaleModule.MODULE_ID ->
+                    "Private link ready for your other Tailscale devices"
                 module.status == ModuleStatus.RUNNING && module.publicUrl != null -> "Secure link is active"
                 module.status == ModuleStatus.RUNNING && module.id == N8nModule.MODULE_ID -> "Ready on this phone and Wi-Fi"
                 module.status == ModuleStatus.STARTING -> "Getting ready, this may take a moment"
@@ -109,10 +115,10 @@ object EverydayPresentation {
                 else -> null
             }
         }
-        val statusLabel = if (!module.waitingReason.isNullOrBlank() && module.status == ModuleStatus.STOPPED) {
-            "Waiting…"
-        } else {
-            friendlyStatusLabel(module.status)
+        val statusLabel = when {
+            !module.waitingReason.isNullOrBlank() && module.status == ModuleStatus.STOPPED -> "Waiting…"
+            module.authUrl != null && module.status == ModuleStatus.STARTING -> "Sign in required"
+            else -> friendlyStatusLabel(module.status)
         }
         val badgeTone = if (!module.waitingReason.isNullOrBlank() && module.status == ModuleStatus.STOPPED) {
             BadgeTone.TERTIARY

@@ -117,6 +117,9 @@ class SecretStore(context: Context) {
     companion object {
         const val SECRETS_PREFS_NAME = "pocketdroid_secrets"
         const val KEY_CLOUDFLARED_TOKEN = "cloudflared_token"
+        const val KEY_TAILSCALE_AUTH_KEY = "tailscale_auth_key"
+        const val KEY_DDNS_DUCKDNS_TOKEN = "ddns_duckdns_token"
+        const val KEY_DDNS_CLOUDFLARE_TOKEN = "ddns_cloudflare_token"
 
         private const val TAG = "SecretStore"
         private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
