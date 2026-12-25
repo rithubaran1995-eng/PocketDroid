@@ -1,0 +1,4 @@
+Release v1.0.8:
+- Fixed immediate startup crash (IllegalAccessError) in release APKs caused by experimental AGP 9.5 packageScope R8 optimization repackaging Kotlin stdlib classes across packages.
+- Switched release builds to full R8 with explicit ProGuard rules (app/proguard-rules.pro) using -dontrepackage and kotlinx.serialization keep rules, also shrinking the release APK significantly (~3.3 MiB unsigned).
+- Includes all v1.0.7 fixes (SELinux Os.link EACCES copy fallback during runtime bundle extraction and caching verified archives across unpack retries).
