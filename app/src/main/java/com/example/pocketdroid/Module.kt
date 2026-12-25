@@ -12,6 +12,14 @@ enum class ModuleStatus {
     ERROR,
 }
 
+data class AppBackupSpec(
+    val moduleId: String,
+    val displayName: String,
+    val includePaths: List<String>,
+    val excludeSubpaths: List<String> = emptyList(),
+    val internalBackupDir: String,
+)
+
 interface Module {
     val id: String
     val displayName: String
@@ -30,6 +38,8 @@ interface Module {
         get() = "~100 MB RAM"
     val typicalCpuLabel: String
         get() = "Low CPU"
+    val backupSpec: AppBackupSpec?
+        get() = null
 
     fun init(context: Context) {}
 

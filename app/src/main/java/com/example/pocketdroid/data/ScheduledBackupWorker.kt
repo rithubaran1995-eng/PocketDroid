@@ -21,16 +21,22 @@ class ScheduledBackupWorker(
     override suspend fun doWork(): Result {
         val prefs = AppPreferences(applicationContext)
         val schedule = prefs.backupSchedule
-        val folderUriRaw = prefs.backupFolderUri
-        if (schedule == BackupSchedule.OFF || folderUriRaw.isNullOrBlank()) {
+        if (schedule == BackupSchedule.OFF) {
             return Result.success()
         }
 
         val app = applicationContext as? PocketDroidApp ?: return Result.failure()
-        val result = app.container.runtimeRepository.exportFullBackupToTree(
-            treeUri = folderUriRaw.toUri(),
-            maxKeep = ScheduledBackupScheduler.MAX_BACKUPS_TO_KEEP,
-        )
+        val folderUriRaw = prefs.backupFolderUri
+        val result = if (!folderUriRaw.isNullOrBlank()) {
+            app.container.runtimeRepository.exportAppDataBackupToTree(
+                treeUri = folderUriRaw.toUri(),
+                maxKeep = ScheduledBackupScheduler.MAX_BACKUPS_TO_KEEP,
+            )
+        } else {
+            app.container.runtimeRepository.createLocalAppDataBackup(
+                pruneMaxKeep = ScheduledBackupScheduler.MAX_BACKUPS_TO_KEEP,
+            )
+        }
         return result.fold(
             onSuccess = {
                 prefs.lastAutoBackupAtMs = System.currentTimeMillis()
@@ -61,9 +67,9 @@ object ScheduledBackupScheduler {
     const val UNIQUE_WORK_NAME = "pocketdroid_auto_backup"
     const val MAX_BACKUPS_TO_KEEP = 3
 
-    fun sync(context: Context, schedule: BackupSchedule, folderUri: String?) {
+    fun sync(context: Context, schedule: BackupSchedule, folderUri: String? = null) {
         val workManager = WorkManager.getInstance(context.applicationContext)
-        if (schedule == BackupSchedule.OFF || folderUri.isNullOrBlank()) {
+        if (schedule == BackupSchedule.OFF) {
             workManager.cancelUniqueWork(UNIQUE_WORK_NAME)
             return
         }

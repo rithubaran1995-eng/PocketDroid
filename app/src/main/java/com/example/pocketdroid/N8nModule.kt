@@ -88,6 +88,13 @@ class N8nModule : Module {
     override val startupGraceMs: Long = STARTUP_GRACE_MS
     override val typicalMemoryLabel: String = "~450–650 MB RAM"
     override val typicalCpuLabel: String = "Medium CPU"
+    override val backupSpec: AppBackupSpec = AppBackupSpec(
+        moduleId = MODULE_ID,
+        displayName = "n8n",
+        includePaths = listOf("/root/.n8n", "/root/.n8n-files"),
+        excludeSubpaths = listOf("/root/.n8n/.cache"),
+        internalBackupDir = "/root/backups/n8n",
+    )
 
     @Volatile
     private var appContext: Context? = null

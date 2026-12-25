@@ -37,6 +37,7 @@ class PocketDroidViewModelFactory(
             modelClass.isAssignableFrom(FilesViewModel::class.java) -> FilesViewModel(
                 filesRepository = container.filesRepository,
                 settingsRepository = container.settingsRepository,
+                runtimeRepository = container.runtimeRepository,
             ) as T
             else -> throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
         }

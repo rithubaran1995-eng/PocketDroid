@@ -42,8 +42,6 @@ data class SettingsUiState(
     val lastBackupPath: String? = null,
     val lastRestoreSummary: String? = null,
     val pendingImport: BackupPreview? = null,
-    val restoreDataChecked: Boolean = true,
-    val restoreOperationsChecked: Boolean = true,
     val backupError: String? = null,
     val userMessage: String? = null,
     val requestBatterySettingsEvent: Boolean = false,
@@ -137,7 +135,7 @@ class SettingsViewModel(
             settingsRepository.setBackupSchedule(schedule)
             val msg = when {
                 schedule == BackupSchedule.OFF -> "Automatic backups turned off"
-                _uiState.value.backupFolderUri.isNullOrBlank() -> "Choose a backup folder to activate ${schedule.label.lowercase()} backups"
+                _uiState.value.backupFolderUri.isNullOrBlank() -> "Automatic ${schedule.label.lowercase()} backups will save to Files › Backups (keeps last 3)"
                 else -> "Automatic backups set to ${schedule.label} (keeps last 3)"
             }
             _uiState.update { it.copy(userMessage = msg) }
@@ -228,11 +226,11 @@ class SettingsViewModel(
         }
     }
 
-    fun onExportBackupToUri(uri: Uri) {
+    fun onCreateLocalBackup() {
         if (_uiState.value.isBackingUp || _uiState.value.isImporting) return
         viewModelScope.launch {
             _uiState.update { it.copy(isBackingUp = true, backupError = null) }
-            val result = runtimeRepository.exportFullBackupToUri(uri)
+            val result = runtimeRepository.createLocalAppDataBackup()
             _uiState.update { state ->
                 result.fold(
                     onSuccess = { summary ->
@@ -240,7 +238,33 @@ class SettingsViewModel(
                         state.copy(
                             isBackingUp = false,
                             lastBackupPath = "${summary.destinationLabel} ($sizeKb KB)",
-                            userMessage = "Backup saved (data + operations)",
+                            userMessage = "n8n backup saved to Files › Backups",
+                        )
+                    },
+                    onFailure = { err ->
+                        state.copy(
+                            isBackingUp = false,
+                            backupError = err.message ?: "Backup failed",
+                        )
+                    },
+                )
+            }
+        }
+    }
+
+    fun onExportBackupToUri(uri: Uri) {
+        if (_uiState.value.isBackingUp || _uiState.value.isImporting) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBackingUp = true, backupError = null) }
+            val result = runtimeRepository.exportAppDataBackupToUri(uri)
+            _uiState.update { state ->
+                result.fold(
+                    onSuccess = { summary ->
+                        val sizeKb = (summary.archiveSizeBytes / 1024L).coerceAtLeast(1L)
+                        state.copy(
+                            isBackingUp = false,
+                            lastBackupPath = "${summary.destinationLabel} ($sizeKb KB)",
+                            userMessage = "n8n app data backup exported to phone",
                         )
                     },
                     onFailure = { err ->
@@ -265,8 +289,6 @@ class SettingsViewModel(
                         state.copy(
                             isImporting = false,
                             pendingImport = preview,
-                            restoreDataChecked = preview.hasN8nData,
-                            restoreOperationsChecked = preview.hasOperations,
                         )
                     },
                     onFailure = { err ->
@@ -280,14 +302,6 @@ class SettingsViewModel(
         }
     }
 
-    fun onRestoreDataToggle(enabled: Boolean) {
-        _uiState.update { it.copy(restoreDataChecked = enabled) }
-    }
-
-    fun onRestoreOperationsToggle(enabled: Boolean) {
-        _uiState.update { it.copy(restoreOperationsChecked = enabled) }
-    }
-
     fun onCancelImport() {
         runtimeRepository.clearPendingImport()
         _uiState.update { it.copy(pendingImport = null) }
@@ -296,66 +310,37 @@ class SettingsViewModel(
     fun onConfirmImport() {
         val state = _uiState.value
         val preview = state.pendingImport ?: return
-        val wantData = state.restoreDataChecked && preview.hasN8nData
-        val wantOps = state.restoreOperationsChecked && preview.hasOperations
-        if (!wantData && !wantOps) {
-            _uiState.update { it.copy(backupError = "Select data or operations to restore.") }
+        if (!preview.hasN8nData) {
+            _uiState.update { it.copy(pendingImport = null, backupError = "This backup does not contain valid n8n app data.") }
             return
         }
         viewModelScope.launch {
             _uiState.update { it.copy(isImporting = true, pendingImport = null, backupError = null) }
-            val result = runtimeRepository.applyPendingImport(
-                restoreData = wantData,
-                restoreOperations = wantOps,
-            )
+            val result = runtimeRepository.applyPendingImport()
             _uiState.update { current ->
                 result.fold(
                     onSuccess = { summary ->
-                        val restoredParts = buildList {
-                            if (summary.restoredData) add("n8n data")
-                            if (summary.restoredOperations) add("operations & settings")
-                        }.joinToString(" + ")
-                        val detail = if (summary.preRestoreBackupPath != null) {
-                            "Restored $restoredParts. Previous data kept at ${summary.preRestoreBackupPath}"
+                        val scopeLabel = if (summary.restoredWorkflowFiles) {
+                            "n8n data + workflow files"
                         } else {
-                            "Restored $restoredParts."
+                            "n8n data"
+                        }
+                        val detail = if (summary.preRestoreBackupPath != null) {
+                            "Restored $scopeLabel (Pocket Droid settings unchanged). Previous data kept at ${summary.preRestoreBackupPath}"
+                        } else {
+                            "Restored $scopeLabel (Pocket Droid settings unchanged)."
                         }
                         current.copy(
                             isImporting = false,
                             lastRestoreSummary = detail,
                             restartN8nNeeded = false,
-                            userMessage = "Restore complete: $restoredParts",
+                            userMessage = "Restore complete: $scopeLabel",
                         )
                     },
                     onFailure = { err ->
                         current.copy(
                             isImporting = false,
                             backupError = err.message ?: "Restore failed",
-                        )
-                    },
-                )
-            }
-        }
-    }
-
-    fun onBackupN8nData() {
-        if (_uiState.value.isBackingUp || _uiState.value.isImporting) return
-        viewModelScope.launch {
-            _uiState.update { it.copy(isBackingUp = true, backupError = null) }
-            val result = runtimeRepository.backupN8nData()
-            _uiState.update { state ->
-                result.fold(
-                    onSuccess = { savedPath ->
-                        state.copy(
-                            isBackingUp = false,
-                            lastBackupPath = savedPath,
-                            userMessage = "Backup saved",
-                        )
-                    },
-                    onFailure = { err ->
-                        state.copy(
-                            isBackingUp = false,
-                            backupError = err.message ?: "Backup failed",
                         )
                     },
                 )

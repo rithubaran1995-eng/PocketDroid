@@ -1,9 +1,14 @@
 package com.example.pocketdroid.ui.viewmodel
 
 import android.net.Uri
+import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.pocketdroid.data.BackupEntry
+import com.example.pocketdroid.data.BackupLocation
+import com.example.pocketdroid.data.BackupPreview
 import com.example.pocketdroid.data.FilesRepository
+import com.example.pocketdroid.data.RuntimeRepository
 import com.example.pocketdroid.data.SettingsRepository
 import com.example.pocketdroid.runtime.LargeOrBinaryFileException
 import com.example.pocketdroid.runtime.RootfsEntry
@@ -73,14 +78,30 @@ data class FilesUiState(
     val launchZipExportEvent: String? = null,
     val sqlitePromptTarget: RootfsEntry? = null,
     val sqliteInspector: SqliteInspectorState? = null,
+    val backupEntries: List<BackupEntry> = emptyList(),
+    val isBackingUp: Boolean = false,
+    val isRestoring: Boolean = false,
+    val pendingRestore: BackupPreview? = null,
+    val deleteBackupTarget: BackupEntry? = null,
 ) {
+    val isBackupsView: Boolean
+        get() = currentPath == EverydayPresentation.BACKUPS_PATH
+
     val filteredEntries: List<RootfsEntry>
         get() = EverydayPresentation.filterEntriesByName(entries, searchQuery)
+
+    val filteredBackupEntries: List<BackupEntry>
+        get() {
+            val q = searchQuery.trim()
+            if (q.isEmpty()) return backupEntries
+            return backupEntries.filter { it.fileName.contains(q, ignoreCase = true) }
+        }
 }
 
 class FilesViewModel(
     private val filesRepository: FilesRepository,
     private val settingsRepository: SettingsRepository,
+    private val runtimeRepository: RuntimeRepository? = null,
 ) : ViewModel() {
 
     private val initialDevMode = settingsRepository.settings.value.developerMode
@@ -98,14 +119,20 @@ class FilesViewModel(
     val uiState: StateFlow<FilesUiState> = _uiState.asStateFlow()
 
     init {
+        var lastBackupFolderUri = settingsRepository.settings.value.backupFolderUri
         viewModelScope.launch {
             settingsRepository.settings.collect { settings ->
+                val folderChanged = lastBackupFolderUri != settings.backupFolderUri
+                lastBackupFolderUri = settings.backupFolderUri
                 _uiState.update { current ->
                     if (current.developerMode == settings.developerMode) {
                         current
                     } else {
                         current.copy(developerMode = settings.developerMode)
                     }
+                }
+                if (folderChanged && _uiState.value.isBackupsView) {
+                    refresh()
                 }
             }
         }
@@ -147,6 +174,20 @@ class FilesViewModel(
                 return@launch
             }
             _uiState.update { it.copy(isLoading = true, isRootfsReady = true, errorMessage = null) }
+            if (alpinePath == EverydayPresentation.BACKUPS_PATH) {
+                val backups = filesRepository.listBackups(settingsRepository.settings.value.backupFolderUri)
+                _uiState.update { state ->
+                    state.copy(
+                        isLoading = false,
+                        currentPath = EverydayPresentation.BACKUPS_PATH,
+                        backupEntries = backups,
+                        entries = emptyList(),
+                        searchQuery = if (state.currentPath != alpinePath) "" else state.searchQuery,
+                        errorMessage = null,
+                    )
+                }
+                return@launch
+            }
             val result = filesRepository.listDirectory(alpinePath, _uiState.value.showHidden)
             if (result.isFailure && fallbackToMyFolder && alpinePath != EverydayPresentation.MY_FOLDER_PATH) {
                 val fallback = filesRepository.listDirectory(
@@ -637,6 +678,178 @@ class FilesViewModel(
 
     fun onCopyPath(alpinePath: String) {
         _uiState.update { it.copy(copyTextEvent = alpinePath) }
+    }
+
+    fun onCreateBackupNow() {
+        val repo = runtimeRepository ?: return
+        if (_uiState.value.isBackingUp || _uiState.value.isRestoring) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBackingUp = true, errorMessage = null) }
+            val result = repo.createLocalAppDataBackup()
+            _uiState.update { current ->
+                result.fold(
+                    onSuccess = {
+                        current.copy(
+                            isBackingUp = false,
+                            userMessage = "n8n backup saved",
+                        )
+                    },
+                    onFailure = { err ->
+                        current.copy(
+                            isBackingUp = false,
+                            errorMessage = err.message ?: "Backup failed",
+                        )
+                    },
+                )
+            }
+            if (result.isSuccess && _uiState.value.isBackupsView) {
+                refresh()
+            }
+        }
+    }
+
+    fun onInspectBackupEntry(entry: BackupEntry) {
+        val repo = runtimeRepository ?: return
+        if (_uiState.value.isBackingUp || _uiState.value.isRestoring) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRestoring = true, errorMessage = null) }
+            val result = when (entry.location) {
+                BackupLocation.INTERNAL -> {
+                    val path = entry.alpinePath ?: return@launch
+                    val hostFile = filesRepository.resolveHostFile(path)
+                    repo.inspectBackupFromFile(hostFile, entry.fileName)
+                }
+                BackupLocation.PHONE_FOLDER -> {
+                    val uri = entry.documentUri?.toUri() ?: return@launch
+                    repo.inspectBackupFromUri(uri)
+                }
+            }
+            _uiState.update { current ->
+                result.fold(
+                    onSuccess = { preview ->
+                        current.copy(
+                            isRestoring = false,
+                            pendingRestore = preview,
+                        )
+                    },
+                    onFailure = { err ->
+                        current.copy(
+                            isRestoring = false,
+                            errorMessage = err.message ?: "Unable to read backup archive",
+                        )
+                    },
+                )
+            }
+        }
+    }
+
+    fun onImportBackupFromPhoneUri(uri: Uri) {
+        val repo = runtimeRepository ?: return
+        if (_uiState.value.isBackingUp || _uiState.value.isRestoring) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRestoring = true, errorMessage = null) }
+            val result = repo.inspectBackupFromUri(uri)
+            _uiState.update { current ->
+                result.fold(
+                    onSuccess = { preview ->
+                        current.copy(isRestoring = false, pendingRestore = preview)
+                    },
+                    onFailure = { err ->
+                        current.copy(
+                            isRestoring = false,
+                            errorMessage = err.message ?: "Unable to read selected backup",
+                        )
+                    },
+                )
+            }
+        }
+    }
+
+    fun onCancelBackupRestore() {
+        runtimeRepository?.clearPendingImport()
+        _uiState.update { it.copy(pendingRestore = null) }
+    }
+
+    fun onConfirmBackupRestore() {
+        val repo = runtimeRepository ?: return
+        val preview = _uiState.value.pendingRestore ?: return
+        if (!preview.hasN8nData) {
+            _uiState.update {
+                it.copy(
+                    pendingRestore = null,
+                    errorMessage = "This backup does not contain valid n8n app data.",
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRestoring = true, pendingRestore = null, errorMessage = null) }
+            val result = repo.applyPendingImport()
+            _uiState.update { current ->
+                result.fold(
+                    onSuccess = { summary ->
+                        val scope = if (summary.restoredWorkflowFiles) {
+                            "n8n data + workflow files"
+                        } else {
+                            "n8n data"
+                        }
+                        current.copy(
+                            isRestoring = false,
+                            userMessage = "Restored $scope (settings unchanged)",
+                        )
+                    },
+                    onFailure = { err ->
+                        current.copy(
+                            isRestoring = false,
+                            errorMessage = err.message ?: "Restore failed",
+                        )
+                    },
+                )
+            }
+            if (result.isSuccess) refresh()
+        }
+    }
+
+    fun onRequestExportBackup(entry: BackupEntry) {
+        val path = entry.alpinePath ?: return
+        _uiState.update {
+            it.copy(
+                exportPathPending = path,
+                launchExportEvent = entry.fileName,
+            )
+        }
+    }
+
+    fun onRequestDeleteBackup(entry: BackupEntry) {
+        _uiState.update { it.copy(deleteBackupTarget = entry) }
+    }
+
+    fun onDismissDeleteBackup() {
+        _uiState.update { it.copy(deleteBackupTarget = null) }
+    }
+
+    fun onConfirmDeleteBackup() {
+        val target = _uiState.value.deleteBackupTarget ?: return
+        viewModelScope.launch {
+            val result = filesRepository.deleteBackupEntry(target)
+            _uiState.update { current ->
+                result.fold(
+                    onSuccess = {
+                        current.copy(
+                            deleteBackupTarget = null,
+                            userMessage = "Deleted ${target.fileName}",
+                        )
+                    },
+                    onFailure = { err ->
+                        current.copy(
+                            deleteBackupTarget = null,
+                            errorMessage = err.message ?: "Delete failed",
+                        )
+                    },
+                )
+            }
+            if (result.isSuccess) refresh()
+        }
     }
 
     fun onCopyEventConsumed() {

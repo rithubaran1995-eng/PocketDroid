@@ -5,6 +5,7 @@ import com.example.pocketdroid.LogStore
 import com.example.pocketdroid.ModuleStatus
 import com.example.pocketdroid.N8nModule
 import com.example.pocketdroid.SshTunnelModule
+import com.example.pocketdroid.data.BackupBundle
 import com.example.pocketdroid.data.ModuleInfo
 import com.example.pocketdroid.runtime.RootfsEntry
 import com.example.pocketdroid.ui.components.BadgeTone
@@ -41,10 +42,12 @@ object EverydayPresentation {
     const val WORKFLOW_FILES_PATH = "/root/.n8n-files"
     const val APP_DATA_PATH = "/root/.n8n"
     const val MY_FOLDER_PATH = "/root"
+    const val BACKUPS_PATH = BackupBundle.BACKUPS_ALPINE_PATH
 
     val ALL_QUICK_ACCESS: List<QuickAccessItem> = listOf(
         QuickAccessItem(label = "Workflow Files", alpinePath = WORKFLOW_FILES_PATH, isSystem = false),
         QuickAccessItem(label = "App Data", alpinePath = APP_DATA_PATH, isSystem = false),
+        QuickAccessItem(label = "Backups", alpinePath = BACKUPS_PATH, isSystem = false),
         QuickAccessItem(label = "My Folder", alpinePath = MY_FOLDER_PATH, isSystem = false),
         QuickAccessItem(label = "System Config", alpinePath = "/etc", isSystem = true),
         QuickAccessItem(label = "Temporary", alpinePath = "/tmp", isSystem = true),
@@ -172,6 +175,15 @@ object EverydayPresentation {
                 appendSubSegments(list, APP_DATA_PATH, tail)
                 list
             }
+            normalized == BACKUPS_PATH || normalized.startsWith("$BACKUPS_PATH/") -> {
+                val list = mutableListOf(
+                    rootCrumb,
+                    BreadcrumbSegment("Backups", BACKUPS_PATH),
+                )
+                val tail = normalized.removePrefix(BACKUPS_PATH).removePrefix("/")
+                appendSubSegments(list, BACKUPS_PATH, tail)
+                list
+            }
             normalized == MY_FOLDER_PATH -> listOf(
                 rootCrumb,
                 BreadcrumbSegment("My Folder", MY_FOLDER_PATH),
@@ -203,6 +215,7 @@ object EverydayPresentation {
         if (isDirectory) return "Folder"
         val lower = name.lowercase()
         return when {
+            BackupBundle.isBackupFileName(name) -> "n8n App Backup"
             lower.endsWith(".tar.gz") || lower.endsWith(".tgz") -> "Backup Archive"
             lower.endsWith(".csv") -> "CSV Spreadsheet"
             lower.endsWith(".json") -> "JSON Data"

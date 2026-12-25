@@ -151,6 +151,7 @@ class RootfsFileManagerTest {
     @Test
     fun writeTextFilePreservesExecutableBitAndQuickJumpIncludesN8nFiles() {
         assertTrue(RootfsFileManager.QUICK_JUMP_PATHS.contains("/root/.n8n-files"))
+        assertTrue(RootfsFileManager.QUICK_JUMP_PATHS.contains("/root/backups"))
 
         val rootfs = tempFolder.newFolder("rootfs-exec")
         val manager = RootfsFileManager(rootfs)

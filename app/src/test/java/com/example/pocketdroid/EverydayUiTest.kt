@@ -85,6 +85,8 @@ class EverydayUiTest {
         assertEquals("Text Document", EverydayPresentation.friendlyFileType("README.md", isDirectory = false, isSymlink = false))
         assertEquals("Script", EverydayPresentation.friendlyFileType("n8n-ctl.sh", isDirectory = false, isSymlink = false))
         assertEquals("Database", EverydayPresentation.friendlyFileType("database.sqlite", isDirectory = false, isSymlink = false))
+        assertEquals("n8n App Backup", EverydayPresentation.friendlyFileType("n8n-backup-20261225-120000.tar.gz", isDirectory = false, isSymlink = false))
+        assertEquals("n8n App Backup", EverydayPresentation.friendlyFileType("pocketdroid-backup-20261220-120000.tar.gz", isDirectory = false, isSymlink = false))
         assertEquals("Backup Archive", EverydayPresentation.friendlyFileType("backup.tar.gz", isDirectory = false, isSymlink = false))
         assertEquals("File", EverydayPresentation.friendlyFileType("LICENSE", isDirectory = false, isSymlink = false))
     }
@@ -102,6 +104,9 @@ class EverydayUiTest {
         val appData = EverydayPresentation.buildBreadcrumbs("/root/.n8n", developerMode = false)
         assertEquals(listOf("This Server", "App Data"), appData.map { it.label })
 
+        val backups = EverydayPresentation.buildBreadcrumbs("/root/backups", developerMode = false)
+        assertEquals(listOf("This Server", "Backups"), backups.map { it.label })
+
         val myFolder = EverydayPresentation.buildBreadcrumbs("/root", developerMode = false)
         assertEquals(listOf("This Server", "My Folder"), myFolder.map { it.label })
 
@@ -114,16 +119,16 @@ class EverydayUiTest {
     fun quickAccessFilteringHidesSystemPathsInEverydayModeUnlessToggled() {
         val everyday = EverydayPresentation.quickAccessItems(developerMode = false, showSystemAndHidden = false)
         assertEquals(
-            listOf("Workflow Files", "App Data", "My Folder"),
+            listOf("Workflow Files", "App Data", "Backups", "My Folder"),
             everyday.map { it.label },
         )
         assertTrue(everyday.none { it.alpinePath in listOf("/etc", "/tmp", "/") })
 
         val withHidden = EverydayPresentation.quickAccessItems(developerMode = false, showSystemAndHidden = true)
-        assertEquals(6, withHidden.size)
+        assertEquals(7, withHidden.size)
 
         val dev = EverydayPresentation.quickAccessItems(developerMode = true, showSystemAndHidden = false)
-        assertEquals(6, dev.size)
+        assertEquals(7, dev.size)
     }
 
     @Test
@@ -172,8 +177,9 @@ class EverydayUiTest {
         assertEquals("Backup saved", activity[0].title)
         assertEquals("n8n Automation is running", activity[1].title)
     }
+}
 
-    private class InMemorySharedPreferences : SharedPreferences {
+internal class InMemorySharedPreferences : SharedPreferences {
         private val data = mutableMapOf<String, Any?>()
 
         override fun getAll(): MutableMap<String, *> = data.toMutableMap()
@@ -224,4 +230,3 @@ class EverydayUiTest {
             val REMOVED = Any()
         }
     }
-}

@@ -516,6 +516,7 @@ class RootfsFileManager(
             "/root",
             "/root/.n8n",
             "/root/.n8n-files",
+            "/root/backups",
             "/etc",
             "/tmp",
             "/",

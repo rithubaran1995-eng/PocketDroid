@@ -11,11 +11,16 @@ import java.util.Locale
 @Serializable
 data class BackupManifest(
     val formatVersion: Int = BackupBundle.CURRENT_FORMAT_VERSION,
+    val scope: String = BackupBundle.APP_DATA_SCOPE,
+    val modules: List<String> = listOf("n8n"),
     val createdAtIso: String,
     val appVersionName: String,
     val alpineVersion: String? = null,
     val n8nVersion: String? = null,
     val includesN8nData: Boolean = true,
+    val includesWorkflowFiles: Boolean = false,
+    // Kept nullable strictly for backward-compatible reading of legacy v1.0.3–v1.0.10 archives.
+    // New backups always leave this null, and restore never applies PocketDroid settings.
     val operations: BackupOperations? = null,
 )
 
@@ -42,6 +47,8 @@ data class BackupInspection(
     val hasManifest: Boolean,
     val hasN8nData: Boolean,
     val n8nDataRootRelPath: String?,
+    val hasWorkflowFiles: Boolean = false,
+    val workflowFilesRootRelPath: String? = null,
 )
 
 data class BackupPreview(
@@ -52,8 +59,8 @@ data class BackupPreview(
     val alpineVersion: String?,
     val n8nVersion: String?,
     val hasN8nData: Boolean,
-    val hasOperations: Boolean,
-    val operationSummary: String?,
+    val hasWorkflowFiles: Boolean = false,
+    val hasLegacySettingsIgnored: Boolean = false,
     val archiveSizeBytes: Long,
 )
 
@@ -62,24 +69,36 @@ data class BackupSummary(
     val entryCount: Int,
     val archiveSizeBytes: Long,
     val destinationLabel: String,
+    val includesWorkflowFiles: Boolean = false,
 )
 
 data class RestoreSummary(
     val restoredData: Boolean,
-    val restoredOperations: Boolean,
+    val restoredWorkflowFiles: Boolean = false,
     val preRestoreBackupPath: String?,
 )
 
 object BackupBundle {
     const val CURRENT_FORMAT_VERSION = 1
+    const val APP_DATA_SCOPE = "app_data"
     const val MANIFEST_ENTRY_NAME = "pocketdroid-backup.json"
     const val DATA_ROOT_PREFIX = "n8n-data"
+    const val WORKFLOW_FILES_ROOT_PREFIX = "n8n-files"
+    const val BACKUP_PREFIX = "n8n-backup-"
+    const val LEGACY_BACKUP_PREFIX = "pocketdroid-backup-"
+    const val BACKUPS_ALPINE_PATH = "/root/backups"
+    const val N8N_BACKUPS_ALPINE_PATH = "/root/backups/n8n"
+    const val N8N_BACKUPS_REL_PATH = "root/backups/n8n"
+    const val LEGACY_BACKUPS_REL_PATH = "root/backups"
     const val MAX_MANIFEST_BYTES = 1024 * 1024 // 1 MiB safety cap
+
+    private val STAMP_REGEX = Regex("""(\d{8}-\d{6})""")
 
     private val json = Json {
         ignoreUnknownKeys = true
         prettyPrint = true
         encodeDefaults = true
+        explicitNulls = false
     }
 
     fun encodeManifest(manifest: BackupManifest): String {
@@ -92,7 +111,29 @@ object BackupBundle {
 
     fun buildBackupFileName(now: Date = Date()): String {
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(now)
-        return "pocketdroid-backup-$stamp.tar.gz"
+        return "$BACKUP_PREFIX$stamp.tar.gz"
+    }
+
+    fun isBackupFileName(name: String): Boolean {
+        val lower = name.lowercase(Locale.US)
+        return (lower.startsWith(BACKUP_PREFIX) || lower.startsWith(LEGACY_BACKUP_PREFIX)) &&
+            (lower.endsWith(".tar.gz") || lower.endsWith(".tgz"))
+    }
+
+    /**
+     * Extracts the ISO-sortable yyyyMMdd-HHmmss timestamp so new n8n-backup-* and legacy
+     * pocketdroid-backup-* archives sort chronologically together.
+     */
+    fun extractBackupSortKey(name: String): String {
+        return STAMP_REGEX.find(name)?.groupValues?.get(1) ?: name.lowercase(Locale.US)
+    }
+
+    fun selectBackupsToPrune(names: Collection<String>, maxKeep: Int): List<String> {
+        val keep = maxKeep.coerceAtLeast(1)
+        val matching = names.filter { isBackupFileName(it) }
+            .sortedWith(compareBy<String> { extractBackupSortKey(it) }.thenBy { it })
+        val excess = matching.size - keep
+        return if (excess > 0) matching.take(excess) else emptyList()
     }
 
     fun buildIsoTimestamp(now: Date = Date()): String {
@@ -111,16 +152,24 @@ object BackupBundle {
         }.toSet()
 
         val hasManifest = MANIFEST_ENTRY_NAME in normalized
+        val hasWorkflowFiles = normalized.any {
+            it == WORKFLOW_FILES_ROOT_PREFIX ||
+                it == "$WORKFLOW_FILES_ROOT_PREFIX/" ||
+                it.startsWith("$WORKFLOW_FILES_ROOT_PREFIX/")
+        }
 
-        // 1. New full bundle: n8n-data/.n8n/{config,database.sqlite}
+        // 1. Standard PocketDroid bundle: n8n-data/.n8n/{config,database.sqlite} (+ optional n8n-files/)
         val fullHasConfig = "$DATA_ROOT_PREFIX/.n8n/config" in normalized
         val fullHasDb = "$DATA_ROOT_PREFIX/.n8n/database.sqlite" in normalized
         if (hasManifest) {
+            val hasN8n = fullHasConfig && fullHasDb
             return BackupInspection(
                 format = BackupFormat.FULL_BUNDLE,
                 hasManifest = true,
-                hasN8nData = fullHasConfig && fullHasDb,
-                n8nDataRootRelPath = if (fullHasConfig && fullHasDb) DATA_ROOT_PREFIX else null,
+                hasN8nData = hasN8n,
+                n8nDataRootRelPath = if (hasN8n) DATA_ROOT_PREFIX else null,
+                hasWorkflowFiles = hasWorkflowFiles,
+                workflowFilesRootRelPath = if (hasWorkflowFiles) WORKFLOW_FILES_ROOT_PREFIX else null,
             )
         }
 
@@ -133,6 +182,8 @@ object BackupBundle {
                 hasManifest = false,
                 hasN8nData = true,
                 n8nDataRootRelPath = ".n8n",
+                hasWorkflowFiles = false,
+                workflowFilesRootRelPath = null,
             )
         }
 
@@ -145,12 +196,45 @@ object BackupBundle {
                 hasManifest = false,
                 hasN8nData = true,
                 n8nDataRootRelPath = "",
+                hasWorkflowFiles = false,
+                workflowFilesRootRelPath = null,
             )
         }
 
         throw IOException(
             "Unrecognized backup archive. Expected pocketdroid-backup.json or .n8n/config and .n8n/database.sqlite."
         )
+    }
+
+    /**
+     * Returns true if an archive entry belongs strictly inside an app's restore workspace.
+     * Silently ignores manifest/legacy operations metadata and rejects unrelated paths.
+     */
+    fun isAllowedWorkspaceRestoreEntry(
+        normalizedPath: String,
+        inspection: BackupInspection,
+    ): Boolean {
+        val cleaned = normalizedPath.trim().replace('\\', '/').removePrefix("./")
+        if (cleaned.isEmpty() || cleaned == ".") return false
+        if (isUnsafeEntryPath(cleaned)) return false
+        if (cleaned == MANIFEST_ENTRY_NAME || cleaned == "operations.json") return false
+        if (cleaned == "root/backups" || cleaned.startsWith("root/backups/")) return false
+
+        val dataRoot = inspection.n8nDataRootRelPath
+        if (dataRoot != null) {
+            if (dataRoot.isEmpty()) {
+                // Legacy archive rooted directly inside /root/.n8n
+                return cleaned == ".n8n" || cleaned == ".n8n/" || cleaned.startsWith(".n8n/")
+            }
+            if (cleaned == dataRoot || cleaned == "$dataRoot/" || cleaned.startsWith("$dataRoot/")) {
+                return true
+            }
+        }
+        val wfRoot = inspection.workflowFilesRootRelPath
+        if (wfRoot != null && (cleaned == wfRoot || cleaned == "$wfRoot/" || cleaned.startsWith("$wfRoot/"))) {
+            return true
+        }
+        return false
     }
 
     fun isUnsafeEntryPath(normalizedPath: String): Boolean {

@@ -39,7 +39,6 @@ class PocketDroidContainer(context: Context) {
         installer = alpineInstaller,
         bundleInstaller = runtimeBundleInstaller,
         diagnostics = alpineDiagnostics,
-        settingsRepository = settingsRepository,
         modulesRepository = modulesRepository,
     )
     val logsRepository = LogsRepository()

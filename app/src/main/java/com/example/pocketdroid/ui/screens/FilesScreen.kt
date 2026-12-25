@@ -26,14 +26,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.automirrored.outlined.NoteAdd
 import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOff
 import androidx.compose.material.icons.outlined.FolderZip
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Terminal
@@ -69,10 +72,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.pocketdroid.data.BackupEntry
+import com.example.pocketdroid.data.BackupFormat
+import com.example.pocketdroid.data.BackupLocation
 import com.example.pocketdroid.runtime.RootfsEntry
 import com.example.pocketdroid.runtime.RootfsFileManager
+import com.example.pocketdroid.ui.components.BadgeTone
 import com.example.pocketdroid.ui.components.EmptyStateCard
 import com.example.pocketdroid.ui.components.ErrorBanner
+import com.example.pocketdroid.ui.components.StatusBadge
 import com.example.pocketdroid.ui.model.EverydayPresentation
 import com.example.pocketdroid.ui.theme.MonospaceBodyStyle
 import com.example.pocketdroid.ui.theme.PocketDroidTheme
@@ -97,7 +105,11 @@ fun FilesRoute(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri != null) {
-            viewModel.onImportFromUri(uri)
+            if (uiState.isBackupsView) {
+                viewModel.onImportBackupFromPhoneUri(uri)
+            } else {
+                viewModel.onImportFromUri(uri)
+            }
         }
     }
 
@@ -164,6 +176,14 @@ fun FilesRoute(
         onSelectSqliteTable = viewModel::onSelectSqliteTable,
         onSqliteBackToTables = viewModel::onSqliteBackToTables,
         onDismissSqliteInspector = viewModel::onDismissSqliteInspector,
+        onCreateBackupNow = viewModel::onCreateBackupNow,
+        onInspectBackupEntry = viewModel::onInspectBackupEntry,
+        onConfirmBackupRestore = viewModel::onConfirmBackupRestore,
+        onCancelBackupRestore = viewModel::onCancelBackupRestore,
+        onExportBackupEntry = viewModel::onRequestExportBackup,
+        onDeleteBackupEntry = viewModel::onRequestDeleteBackup,
+        onConfirmDeleteBackup = viewModel::onConfirmDeleteBackup,
+        onDismissDeleteBackup = viewModel::onDismissDeleteBackup,
         onCopyPath = { entry -> viewModel.onCopyPath(entry.alpinePath) },
         onShowProperties = viewModel::onShowProperties,
         onDismissProperties = viewModel::onDismissProperties,
@@ -212,6 +232,14 @@ fun FilesContent(
     onSelectSqliteTable: (String) -> Unit = {},
     onSqliteBackToTables: () -> Unit = {},
     onDismissSqliteInspector: () -> Unit = {},
+    onCreateBackupNow: () -> Unit = {},
+    onInspectBackupEntry: (BackupEntry) -> Unit = {},
+    onConfirmBackupRestore: () -> Unit = {},
+    onCancelBackupRestore: () -> Unit = {},
+    onExportBackupEntry: (BackupEntry) -> Unit = {},
+    onDeleteBackupEntry: (BackupEntry) -> Unit = {},
+    onConfirmDeleteBackup: () -> Unit = {},
+    onDismissDeleteBackup: () -> Unit = {},
     onSearchQueryChanged: (String) -> Unit = {},
     onShowProperties: (RootfsEntry) -> Unit = {},
     onDismissProperties: () -> Unit = {},
@@ -446,74 +474,129 @@ fun FilesContent(
             modifier = Modifier.fillMaxWidth(),
         )
 
-        if (uiState.isLoading) {
+        if (uiState.isLoading || uiState.isBackingUp || uiState.isRestoring) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         }
 
-        // Directory entries
-        if (!uiState.isLoading && displayedEntries.isEmpty()) {
-            EmptyStateCard(
-                icon = Icons.Outlined.Folder,
-                title = if (uiState.searchQuery.isNotBlank()) "No Matching Files" else "Empty Folder",
-                message = if (uiState.searchQuery.isNotBlank()) {
-                    "No items match \"${uiState.searchQuery}\"."
-                } else {
-                    "Use the buttons below to create a folder, create a file, or import from your phone."
-                },
-                modifier = Modifier.weight(1f),
-            )
-        } else {
-            OutlinedCard(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-            ) {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(vertical = 4.dp),
+        if (uiState.isBackupsView) {
+            val backups = uiState.filteredBackupEntries
+            if (!uiState.isLoading && backups.isEmpty()) {
+                EmptyStateCard(
+                    icon = Icons.Outlined.History,
+                    title = if (uiState.searchQuery.isNotBlank()) "No Matching Backups" else "No Backups Yet",
+                    message = if (uiState.searchQuery.isNotBlank()) {
+                        "No backup archives match \"${uiState.searchQuery}\"."
+                    } else {
+                        "Tap Back Up Now to save your n8n workflows, credentials, database, and workflow files. Pocket Droid settings are never altered."
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                OutlinedCard(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
                 ) {
-                    items(items = displayedEntries, key = { it.alpinePath }) { entry ->
-                        FileEntryRow(
-                            entry = entry,
-                            developerMode = uiState.developerMode,
-                            onClick = { onEntryClick(entry) },
-                            onEdit = { onEditEntry(entry) },
-                            onRename = { onRenameEntry(entry) },
-                            onDelete = { onDeleteEntry(entry) },
-                            onExport = { onExportEntry(entry) },
-                            onExportZip = { onExportZipFolder(entry.alpinePath) },
-                            onCopyPath = { onCopyPath(entry) },
-                            onProperties = { onShowProperties(entry) },
-                        )
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(vertical = 4.dp),
+                    ) {
+                        items(items = backups, key = { it.id }) { backup ->
+                            BackupEntryRow(
+                                entry = backup,
+                                onRestore = { onInspectBackupEntry(backup) },
+                                onExport = { onExportBackupEntry(backup) },
+                                onDelete = { onDeleteBackupEntry(backup) },
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        }
                     }
                 }
             }
-        }
 
-        // Bottom actions (compact padding so all 3 stay single-line on 360dp / 720px)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            CompactFileActionButton(
-                text = "Folder",
-                icon = Icons.Outlined.CreateNewFolder,
-                onClick = onNewFolder,
-                modifier = Modifier.weight(1f),
-            )
-            CompactFileActionButton(
-                text = "File",
-                icon = Icons.AutoMirrored.Outlined.NoteAdd,
-                onClick = onNewFile,
-                modifier = Modifier.weight(1f),
-            )
-            CompactFileActionButton(
-                text = "Import",
-                icon = Icons.Outlined.UploadFile,
-                onClick = onImportFile,
-                modifier = Modifier.weight(1f),
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                CompactFileActionButton(
+                    text = if (uiState.isBackingUp) "Saving…" else "Back Up Now",
+                    icon = Icons.Outlined.Backup,
+                    onClick = onCreateBackupNow,
+                    modifier = Modifier.weight(1f),
+                )
+                CompactFileActionButton(
+                    text = "Restore File",
+                    icon = Icons.Outlined.Restore,
+                    onClick = onImportFile,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        } else {
+            // Directory entries
+            if (!uiState.isLoading && displayedEntries.isEmpty()) {
+                EmptyStateCard(
+                    icon = Icons.Outlined.Folder,
+                    title = if (uiState.searchQuery.isNotBlank()) "No Matching Files" else "Empty Folder",
+                    message = if (uiState.searchQuery.isNotBlank()) {
+                        "No items match \"${uiState.searchQuery}\"."
+                    } else {
+                        "Use the buttons below to create a folder, create a file, or import from your phone."
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                OutlinedCard(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                ) {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(vertical = 4.dp),
+                    ) {
+                        items(items = displayedEntries, key = { it.alpinePath }) { entry ->
+                            FileEntryRow(
+                                entry = entry,
+                                developerMode = uiState.developerMode,
+                                onClick = { onEntryClick(entry) },
+                                onEdit = { onEditEntry(entry) },
+                                onRename = { onRenameEntry(entry) },
+                                onDelete = { onDeleteEntry(entry) },
+                                onExport = { onExportEntry(entry) },
+                                onExportZip = { onExportZipFolder(entry.alpinePath) },
+                                onCopyPath = { onCopyPath(entry) },
+                                onProperties = { onShowProperties(entry) },
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        }
+                    }
+                }
+            }
+
+            // Bottom actions (compact padding so all 3 stay single-line on 360dp / 720px)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                CompactFileActionButton(
+                    text = "Folder",
+                    icon = Icons.Outlined.CreateNewFolder,
+                    onClick = onNewFolder,
+                    modifier = Modifier.weight(1f),
+                )
+                CompactFileActionButton(
+                    text = "File",
+                    icon = Icons.AutoMirrored.Outlined.NoteAdd,
+                    onClick = onNewFile,
+                    modifier = Modifier.weight(1f),
+                )
+                CompactFileActionButton(
+                    text = "Import",
+                    icon = Icons.Outlined.UploadFile,
+                    onClick = onImportFile,
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
     }
 
@@ -918,6 +1001,188 @@ fun FilesContent(
                 }
             },
         )
+    }
+    // App-data-only Restore Confirmation dialog
+    val pendingRestore = uiState.pendingRestore
+    if (pendingRestore != null) {
+        val formatLabel = when (pendingRestore.format) {
+            BackupFormat.FULL_BUNDLE -> "n8n app backup"
+            BackupFormat.LEGACY_N8N_ONLY -> "Legacy n8n backup (.n8n/.n8n)"
+            BackupFormat.LEGACY_ROOT_CONTENTS -> "Legacy n8n backup (.n8n)"
+        }
+        AlertDialog(
+            onDismissRequest = onCancelBackupRestore,
+            title = { Text(text = "Restore n8n data?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatusBadge(label = "n8n app data only", tone = BadgeTone.PRIMARY)
+                    Text(
+                        text = "$formatLabel • ${pendingRestore.fileName}",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    if (pendingRestore.createdAtIso != null) {
+                        Text(
+                            text = "Created: ${pendingRestore.createdAtIso}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Text(
+                        text = buildString {
+                            append("Restores workflows, credentials, and database")
+                            if (pendingRestore.hasWorkflowFiles) append(" plus workflow files")
+                            append(". Pocket Droid settings will not be changed.")
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    if (pendingRestore.hasLegacySettingsIgnored) {
+                        Text(
+                            text = "Note: Legacy settings inside this older backup are ignored automatically.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Text(
+                        text = "Stop n8n before restoring app data. Your previous data is kept safely as a backup copy.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = onConfirmBackupRestore,
+                    enabled = pendingRestore.hasN8nData,
+                ) {
+                    Text(text = "Restore")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onCancelBackupRestore) {
+                    Text(text = "Cancel")
+                }
+            },
+        )
+    }
+
+    // Delete backup confirmation dialog
+    val deleteBackup = uiState.deleteBackupTarget
+    if (deleteBackup != null) {
+        AlertDialog(
+            onDismissRequest = onDismissDeleteBackup,
+            title = { Text(text = "Delete backup?") },
+            text = {
+                Text(
+                    text = "Delete \"${deleteBackup.fileName}\"? This cannot be undone.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = onConfirmDeleteBackup) {
+                    Text(text = "Delete", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissDeleteBackup) {
+                    Text(text = "Cancel")
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun BackupEntryRow(
+    entry: BackupEntry,
+    onRestore: () -> Unit,
+    onExport: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+    val dateFormat = remember { SimpleDateFormat("MMM d", Locale.US) }
+    val typeLabel = remember(entry.fileName) {
+        EverydayPresentation.friendlyFileType(entry.fileName, isDirectory = false, isSymlink = false)
+    }
+    val subtitle = buildList {
+        add(typeLabel)
+        if (entry.location == BackupLocation.PHONE_FOLDER) add("Phone folder")
+        if (entry.sizeBytes > 0L) add(RootfsFileManager.formatFileSize(entry.sizeBytes))
+        if (entry.lastModifiedMs > 0L) add(dateFormat.format(Date(entry.lastModifiedMs)))
+    }.joinToString(" • ")
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 56.dp)
+            .clickable(onClick = onRestore)
+            .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.History,
+            contentDescription = typeLabel,
+            tint = if (entry.location == BackupLocation.PHONE_FOLDER) {
+                MaterialTheme.colorScheme.tertiary
+            } else {
+                MaterialTheme.colorScheme.primary
+            },
+        )
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = entry.fileName,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Box {
+            IconButton(
+                onClick = { menuExpanded = true },
+                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+            ) {
+                Icon(Icons.Outlined.MoreVert, contentDescription = "More actions for ${entry.fileName}")
+            }
+            DropdownMenu(
+                expanded = menuExpanded,
+                onDismissRequest = { menuExpanded = false },
+            ) {
+                DropdownMenuItem(
+                    text = { Text(text = "Restore n8n Data") },
+                    onClick = {
+                        menuExpanded = false
+                        onRestore()
+                    },
+                )
+                if (entry.location == BackupLocation.INTERNAL && entry.alpinePath != null) {
+                    DropdownMenuItem(
+                        text = { Text(text = "Export to Phone") },
+                        onClick = {
+                            menuExpanded = false
+                            onExport()
+                        },
+                    )
+                }
+                DropdownMenuItem(
+                    text = { Text(text = "Delete", color = MaterialTheme.colorScheme.error) },
+                    onClick = {
+                        menuExpanded = false
+                        onDelete()
+                    },
+                )
+            }
+        }
     }
 }
 

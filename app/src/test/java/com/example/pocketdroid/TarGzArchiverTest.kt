@@ -1,6 +1,6 @@
 package com.example.pocketdroid
 
-import com.example.pocketdroid.data.RuntimeRepository
+import com.example.pocketdroid.data.BackupBundle
 import com.example.pocketdroid.runtime.TarGzArchiver
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream
@@ -56,7 +56,7 @@ class TarGzArchiverTest {
         TarGzArchiver.archiveDirectory(
             sourceDir = source,
             outputFile = output,
-            excludeDirNames = RuntimeRepository.BACKUP_EXCLUDE_DIRS,
+            excludeDirNames = setOf(".cache"),
         )
 
         val names = readEntryNames(output)
@@ -92,36 +92,44 @@ class TarGzArchiverTest {
     }
 
     @Test
-    fun resolveWritableBackupDirFallsBackToInternalWhenExternalUnavailable() {
-        val internalRoot = tempFolder.newFolder("internal-files")
-        val (dirNull, usedFallbackNull) = RuntimeRepository.resolveWritableBackupDir(
-            externalFilesRoot = null,
-            internalFilesRoot = internalRoot,
-        )
-        assertTrue(usedFallbackNull)
-        assertEquals(File(internalRoot, "backups"), dirNull)
-        assertTrue(dirNull.isDirectory)
+    fun archiveDirectoriesBundlesWorkspaceRootsAndExcludesCache() {
+        val n8nDir = tempFolder.newFolder("ws-n8n")
+        File(n8nDir, ".n8n").mkdirs()
+        File(n8nDir, ".n8n/config").writeText("{\"encryptionKey\":\"k\"}")
+        File(n8nDir, ".cache/v8-compile-cache").mkdirs()
+        File(n8nDir, ".cache/v8-compile-cache/blob").writeText("cache")
+        File(n8nDir, "backups").mkdirs()
+        File(n8nDir, "backups/nested.tar.gz").writeText("skip")
 
-        val externalFile = tempFolder.newFile("not-a-dir")
-        val (dirBadExt, usedFallbackBadExt) = RuntimeRepository.resolveWritableBackupDir(
-            externalFilesRoot = externalFile,
-            internalFilesRoot = internalRoot,
-        )
-        assertTrue(usedFallbackBadExt)
-        assertEquals(File(internalRoot, "backups"), dirBadExt)
-    }
+        val filesDir = tempFolder.newFolder("ws-files")
+        File(filesDir, "report.csv").writeText("a,b\n1,2\n")
 
-    @Test
-    fun resolveWritableBackupDirPrefersExternalWhenWritable() {
-        val externalRoot = tempFolder.newFolder("external-files")
-        val internalRoot = tempFolder.newFolder("internal-files-2")
-        val (dir, usedFallback) = RuntimeRepository.resolveWritableBackupDir(
-            externalFilesRoot = externalRoot,
-            internalFilesRoot = internalRoot,
+        val output = File(tempFolder.newFolder("ws-out"), "n8n-backup-test.tar.gz")
+        val count = TarGzArchiver.archiveDirectories(
+            roots = listOf(
+                TarGzArchiver.ArchiveRoot(
+                    sourceDir = n8nDir,
+                    rootPrefix = BackupBundle.DATA_ROOT_PREFIX,
+                    excludeDirNames = setOf(".cache", "backups"),
+                ),
+                TarGzArchiver.ArchiveRoot(
+                    sourceDir = filesDir,
+                    rootPrefix = BackupBundle.WORKFLOW_FILES_ROOT_PREFIX,
+                    excludeDirNames = setOf("backups"),
+                ),
+            ),
+            outputFile = output,
+            extraEntries = mapOf(BackupBundle.MANIFEST_ENTRY_NAME to "{\"scope\":\"app_data\"}".toByteArray()),
         )
-        assertFalse(usedFallback)
-        assertEquals(File(externalRoot, "backups"), dir)
-        assertTrue(dir.isDirectory)
+
+        assertTrue(count >= 4)
+        val names = readEntryNames(output)
+        assertTrue(names.contains("pocketdroid-backup.json"))
+        assertTrue(names.contains("n8n-data/.n8n/config"))
+        assertTrue(names.contains("n8n-files/report.csv"))
+        assertFalse(names.any { it.contains(".cache") })
+        assertFalse(names.any { it.contains("backups") })
+        assertFalse(names.contains("operations.json"))
     }
 
     @Test(expected = IOException::class)

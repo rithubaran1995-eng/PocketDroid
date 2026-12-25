@@ -12,6 +12,12 @@ import java.nio.file.Files
 
 object TarGzArchiver {
 
+    data class ArchiveRoot(
+        val sourceDir: File,
+        val rootPrefix: String,
+        val excludeDirNames: Set<String> = emptySet(),
+    )
+
     fun archiveDirectory(
         sourceDir: File,
         outputFile: File,
@@ -22,13 +28,30 @@ object TarGzArchiver {
         if (!sourceDir.exists() || !sourceDir.isDirectory) {
             throw IOException("Source directory does not exist: ${sourceDir.absolutePath}")
         }
+        return archiveDirectories(
+            roots = listOf(ArchiveRoot(sourceDir, rootPrefix, excludeDirNames)),
+            outputFile = outputFile,
+            extraEntries = extraEntries,
+        )
+    }
+
+    fun archiveDirectories(
+        roots: List<ArchiveRoot>,
+        outputFile: File,
+        extraEntries: Map<String, ByteArray> = emptyMap(),
+    ): Int {
+        val validRoots = roots.filter { it.sourceDir.exists() && it.sourceDir.isDirectory }
+        if (validRoots.isEmpty() && extraEntries.isEmpty()) {
+            throw IOException("No valid directories or entries to archive.")
+        }
         val parentDir = outputFile.parentFile
         if (parentDir != null && !parentDir.exists() && !parentDir.mkdirs()) {
             throw IOException("Failed to create backup directory: ${parentDir.absolutePath}")
         }
 
-        val cleanPrefix = rootPrefix.trim().trim('/').replace('\\', '/')
-        val workDir = parentDir ?: sourceDir.parentFile ?: throw IOException("No writable parent directory for backup")
+        val workDir = parentDir
+            ?: validRoots.firstOrNull()?.sourceDir?.parentFile
+            ?: throw IOException("No writable parent directory for backup")
         val tempFile = File(workDir, "${outputFile.name}.tmp")
         val entrySnapshot = File(workDir, "${outputFile.name}.entry.tmp")
         var entryCount = 0
@@ -53,24 +76,27 @@ object TarGzArchiver {
                                 entryCount += 1
                             }
 
-                            if (cleanPrefix.isNotEmpty()) {
-                                val prefixDirEntry = TarArchiveEntry("$cleanPrefix/").apply {
-                                    mode = DIR_MODE
-                                    modTime = java.util.Date(sourceDir.lastModified().coerceAtLeast(0L))
+                            for (root in validRoots) {
+                                val cleanPrefix = root.rootPrefix.trim().trim('/').replace('\\', '/')
+                                if (cleanPrefix.isNotEmpty()) {
+                                    val prefixDirEntry = TarArchiveEntry("$cleanPrefix/").apply {
+                                        mode = DIR_MODE
+                                        modTime = java.util.Date(root.sourceDir.lastModified().coerceAtLeast(0L))
+                                    }
+                                    tar.putArchiveEntry(prefixDirEntry)
+                                    tar.closeArchiveEntry()
+                                    entryCount += 1
                                 }
-                                tar.putArchiveEntry(prefixDirEntry)
-                                tar.closeArchiveEntry()
-                                entryCount += 1
-                            }
 
-                            entryCount += writeTree(
-                                rootDir = sourceDir,
-                                current = sourceDir,
-                                tar = tar,
-                                entrySnapshot = entrySnapshot,
-                                excludeDirNames = excludeDirNames,
-                                rootPrefix = cleanPrefix,
-                            )
+                                entryCount += writeTree(
+                                    rootDir = root.sourceDir,
+                                    current = root.sourceDir,
+                                    tar = tar,
+                                    entrySnapshot = entrySnapshot,
+                                    excludeDirNames = root.excludeDirNames,
+                                    rootPrefix = cleanPrefix,
+                                )
+                            }
                         }
                     }
                 }
@@ -138,9 +164,6 @@ object TarGzArchiver {
                     )
                 }
                 child.isFile -> {
-                    // Snapshot each regular file before writing the tar header so live files
-                    // (e.g. database.sqlite-wal or n8nEventLog.log) cannot trigger a header/body
-                    // size mismatch in TarArchiveOutputStream.
                     val snapshotSize = snapshotFile(child, entrySnapshot)
                     val fileEntry = TarArchiveEntry(relativePath).apply {
                         size = snapshotSize

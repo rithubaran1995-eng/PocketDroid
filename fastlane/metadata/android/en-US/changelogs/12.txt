@@ -1,0 +1,5 @@
+Release v1.0.11:
+- Strict app-data-only Backup & Restore using a self-contained App Workspace model: backs up and restores n8n workflows, credentials, database, and /root/.n8n-files together while never changing Pocket Droid settings.
+- New Files › Backups view listing internal (/root/backups/n8n), legacy, and phone-folder backups with 1-tap Restore, Export to Phone, and Delete.
+- Legacy v1.0.3–v1.0.10 backups still restore n8n data cleanly while ignoring old settings.
+- Automatic backups now also work locally in Files › Backups even before picking an external phone folder (keeps last 3 copies).
