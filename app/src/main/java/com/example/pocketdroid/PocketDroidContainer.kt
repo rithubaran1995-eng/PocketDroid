@@ -12,6 +12,7 @@ import com.example.pocketdroid.data.SystemMonitor
 import com.example.pocketdroid.runtime.AlpineDiagnostics
 import com.example.pocketdroid.runtime.AlpineInstaller
 import com.example.pocketdroid.runtime.ProotExecutor
+import com.example.pocketdroid.runtime.RuntimeBundleInstaller
 import com.example.pocketdroid.runtime.RuntimePaths
 
 class PocketDroidContainer(context: Context) {
@@ -21,6 +22,12 @@ class PocketDroidContainer(context: Context) {
     private val runtimePaths = RuntimePaths(appContext)
     private val prootExecutor = ProotExecutor(appContext, runtimePaths)
     private val alpineInstaller = AlpineInstaller(appContext, runtimePaths, preferences)
+    private val runtimeBundleInstaller = RuntimeBundleInstaller(
+        context = appContext,
+        paths = runtimePaths,
+        preferences = preferences,
+        alpineInstaller = alpineInstaller,
+    )
     private val alpineDiagnostics = AlpineDiagnostics(appContext, prootExecutor)
 
     val supervisorRepository = SupervisorRepository(appContext)
@@ -30,6 +37,7 @@ class PocketDroidContainer(context: Context) {
         context = appContext,
         paths = runtimePaths,
         installer = alpineInstaller,
+        bundleInstaller = runtimeBundleInstaller,
         diagnostics = alpineDiagnostics,
         settingsRepository = settingsRepository,
         modulesRepository = modulesRepository,

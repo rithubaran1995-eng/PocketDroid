@@ -1,0 +1,189 @@
+name: Build Runtime Bundle
+
+on:
+  workflow_dispatch:
+    inputs:
+      alpine_version:
+        description: "Alpine Linux version (must match official minirootfs release)"
+        required: true
+        default: "3.23.8"
+        type: string
+      alpine_branch:
+        description: "Alpine Linux branch"
+        required: true
+        default: "v3.23"
+        type: string
+      n8n_version:
+        description: "Exact n8n npm version to install globally"
+        required: true
+        default: "2.50.16"
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-bundle:
+    runs-on: ubuntu-24.04-arm
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install host compression tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq pigz jq
+
+      - name: Download and verify Alpine minirootfs
+        env:
+          ALPINE_VERSION: ${{ inputs.alpine_version }}
+          ALPINE_BRANCH: ${{ inputs.alpine_branch }}
+        run: |
+          set -euo pipefail
+          MINIROOTFS="alpine-minirootfs-${ALPINE_VERSION}-aarch64.tar.gz"
+          BASE_URL="https://dl-cdn.alpinelinux.org/alpine/${ALPINE_BRANCH}/releases/aarch64"
+          curl -fsSL -o "${MINIROOTFS}" "${BASE_URL}/${MINIROOTFS}"
+          curl -fsSL -o "${MINIROOTFS}.sha256" "${BASE_URL}/${MINIROOTFS}.sha256"
+          sha256sum -c "${MINIROOTFS}.sha256"
+          echo "MINIROOTFS=${MINIROOTFS}" >> "$GITHUB_ENV"
+
+      - name: Build Alpine + Node.js + n8n arm64 rootfs container
+        env:
+          ALPINE_VERSION: ${{ inputs.alpine_version }}
+          N8N_VERSION: ${{ inputs.n8n_version }}
+        run: |
+          set -euo pipefail
+          # Import the verified Alpine minirootfs cleanly (equivalent to FROM scratch).
+          docker import --platform linux/arm64 "${MINIROOTFS}" pocketdroid-alpine-base:local
+
+          cat > Dockerfile.runtime <<'EOF'
+          FROM pocketdroid-alpine-base:local
+          ARG N8N_VERSION
+          ENV HOME=/root \
+              PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+              NODE_COMPILE_CACHE=/root/.n8n/.cache/v8-compile-cache
+          RUN printf 'options timeout:3 attempts:2\nnameserver 8.8.8.8\nnameserver 1.1.1.1\nnameserver 8.8.4.4\n' > /etc/resolv.conf \
+              && printf '127.0.0.1 localhost\n::1 localhost\n' > /etc/hosts \
+              && apk add --no-cache nodejs npm \
+              && npm install -g "n8n@${N8N_VERSION}" --no-audit --no-fund \
+              && npm cache clean --force \
+              && mkdir -p /root/.n8n /root/.n8n-files /root/.n8n/.cache/v8-compile-cache \
+              && node -v \
+              && npm -v \
+              && NODE_COMPILE_CACHE=/root/.n8n/.cache/v8-compile-cache n8n --version \
+              && cat /etc/alpine-release \
+              && rm -rf /root/.npm /tmp/* /var/cache/apk/* /usr/share/man /usr/share/doc /root/.n8n/.n8n \
+              && test ! -e /root/.n8n/.n8n/config \
+              && test ! -e /root/.n8n/.n8n/database.sqlite
+          EOF
+
+          docker build --platform linux/arm64 \
+            --build-arg "N8N_VERSION=${N8N_VERSION}" \
+            -f Dockerfile.runtime \
+            -t pocketdroid-runtime:local \
+            .
+
+          CONTAINER_ID="$(docker create --platform linux/arm64 pocketdroid-runtime:local /bin/sh)"
+          echo "CONTAINER_ID=${CONTAINER_ID}" >> "$GITHUB_ENV"
+
+          NODE_VERSION="$(docker run --rm --platform linux/arm64 pocketdroid-runtime:local node -v)"
+          INSTALLED_N8N_VERSION="$(docker run --rm --platform linux/arm64 pocketdroid-runtime:local n8n --version | tail -n 1 | tr -d '[:space:]')"
+          INSTALLED_ALPINE_VERSION="$(docker run --rm --platform linux/arm64 pocketdroid-runtime:local cat /etc/alpine-release | tr -d '[:space:]')"
+
+          echo "NODE_VERSION=${NODE_VERSION}" >> "$GITHUB_ENV"
+          echo "INSTALLED_N8N_VERSION=${INSTALLED_N8N_VERSION}" >> "$GITHUB_ENV"
+          echo "INSTALLED_ALPINE_VERSION=${INSTALLED_ALPINE_VERSION}" >> "$GITHUB_ENV"
+          echo "Verified: Alpine=${INSTALLED_ALPINE_VERSION}, Node=${NODE_VERSION}, n8n=${INSTALLED_N8N_VERSION}"
+
+          test "${INSTALLED_N8N_VERSION}" = "${N8N_VERSION}"
+          test "${INSTALLED_ALPINE_VERSION}" = "${ALPINE_VERSION}"
+
+      - name: Export clean rootfs archive, checksum, and manifest
+        env:
+          ALPINE_VERSION: ${{ inputs.alpine_version }}
+          N8N_VERSION: ${{ inputs.n8n_version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist rootfs-export
+          ARCHIVE_NAME="pocketdroid-runtime-alpine-${ALPINE_VERSION}-n8n-${N8N_VERSION}-arm64.tar.gz"
+          RAW_TAR="runtime-export.tar"
+
+          docker export -o "${RAW_TAR}" "${CONTAINER_ID}"
+          docker rm -f "${CONTAINER_ID}" || true
+
+          # Extract with GNU tar excluding virtual mounts, temp files, docker marker, and device nodes.
+          sudo tar -xf "${RAW_TAR}" -C rootfs-export \
+            --exclude='./dev/*' \
+            --exclude='./proc/*' \
+            --exclude='./sys/*' \
+            --exclude='./tmp/*' \
+            --exclude='./.dockerenv' \
+            --exclude='dev/*' \
+            --exclude='proc/*' \
+            --exclude='sys/*' \
+            --exclude='tmp/*' \
+            --exclude='.dockerenv' \
+            --exclude='root/.n8n/.n8n' \
+            --exclude='./root/.n8n/.n8n'
+
+          # Double-check zero secrets/DBs and zero special device nodes/FIFOs exist before packing.
+          sudo test ! -e rootfs-export/root/.n8n/.n8n/config
+          sudo test ! -e rootfs-export/root/.n8n/.n8n/database.sqlite
+          sudo find rootfs-export \( -type b -o -type c -o -type p -o -type s \) -delete
+          sudo mkdir -p rootfs-export/dev/shm rootfs-export/proc rootfs-export/sys rootfs-export/tmp rootfs-export/root/.n8n/.cache/v8-compile-cache rootfs-export/root/.n8n-files
+
+          if command -v pigz >/dev/null 2>&1; then
+            sudo tar --numeric-owner -cf - -C rootfs-export . | pigz -9 > "dist/${ARCHIVE_NAME}"
+          else
+            sudo tar --numeric-owner -cf - -C rootfs-export . | gzip -9 > "dist/${ARCHIVE_NAME}"
+          fi
+
+          (cd dist && sha256sum "${ARCHIVE_NAME}" > "${ARCHIVE_NAME}.sha256")
+          ARCHIVE_SHA256="$(awk '{print $1}' "dist/${ARCHIVE_NAME}.sha256")"
+          ARCHIVE_SIZE_BYTES="$(wc -c < "dist/${ARCHIVE_NAME}" | tr -d '[:space:]')"
+          CREATED_AT_ISO="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+
+          jq -n \
+            --argjson formatVersion 1 \
+            --arg alpineVersion "${INSTALLED_ALPINE_VERSION}" \
+            --arg nodeVersion "${NODE_VERSION}" \
+            --arg n8nVersion "${INSTALLED_N8N_VERSION}" \
+            --arg arch "arm64-v8a" \
+            --arg archiveName "${ARCHIVE_NAME}" \
+            --argjson archiveSizeBytes "${ARCHIVE_SIZE_BYTES}" \
+            --arg sha256 "${ARCHIVE_SHA256}" \
+            --arg createdAtIso "${CREATED_AT_ISO}" \
+            '{
+              formatVersion: $formatVersion,
+              alpineVersion: $alpineVersion,
+              nodeVersion: $nodeVersion,
+              n8nVersion: $n8nVersion,
+              arch: $arch,
+              archiveName: $archiveName,
+              archiveSizeBytes: $archiveSizeBytes,
+              sha256: $sha256,
+              createdAtIso: $createdAtIso
+            }' > dist/bundle-manifest.json
+
+          echo "RELEASE_TAG=runtime-alpine-${ALPINE_VERSION}-n8n-${N8N_VERSION}" >> "$GITHUB_ENV"
+          ls -lh dist/
+          cat dist/bundle-manifest.json
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: pocketdroid-runtime-bundle
+          path: dist/*
+
+      - name: Publish prerelease runtime bundle
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: "Runtime Bundle: Alpine ${{ inputs.alpine_version }} + n8n ${{ inputs.n8n_version }} (arm64)"
+          body: |
+            Pre-packaged Alpine Linux ${{ inputs.alpine_version }} + Node.js ${{ env.NODE_VERSION }} + n8n ${{ inputs.n8n_version }} (`arm64-v8a`) runtime rootfs for fast first-time setup in Pocket Droid.
+            This prerelease contains runtime data only (no APK) and does not contain any database or encryption keys.
+          prerelease: true
+          make_latest: false
+          files: dist/*

@@ -2,6 +2,7 @@ package com.example.pocketdroid.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.pocketdroid.LogStore
 import com.example.pocketdroid.ModuleStatus
 import com.example.pocketdroid.N8nModule
 import com.example.pocketdroid.data.BatteryStats
@@ -17,6 +18,9 @@ import com.example.pocketdroid.data.StorageStats
 import com.example.pocketdroid.data.SupervisorRepository
 import com.example.pocketdroid.data.SystemMonitor
 import com.example.pocketdroid.runtime.AlpineInstaller
+import com.example.pocketdroid.runtime.BundleFallbackException
+import com.example.pocketdroid.runtime.BundleInstallState
+import com.example.pocketdroid.runtime.InsufficientStorageException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -24,6 +28,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 sealed interface GuidedSetupState {
     data object Idle : GuidedSetupState
@@ -47,6 +52,7 @@ data class DashboardUiState(
     val nativeBinariesReady: Boolean = false,
     val nativeSummary: String = "",
     val alpineState: AlpineInstaller.InstallState = AlpineInstaller.InstallState.Idle,
+    val bundleState: BundleInstallState = BundleInstallState.Idle,
     val guidedSetupState: GuidedSetupState = GuidedSetupState.Idle,
     val isRunningSmokeTest: Boolean = false,
     val supervisorRunning: Boolean = false,
@@ -103,6 +109,13 @@ data class DashboardUiState(
     val runningModuleCount: Int
         get() = modules.count { it.status == ModuleStatus.RUNNING }
 
+    val isBundleBusy: Boolean
+        get() = bundleState is BundleInstallState.Checking ||
+            bundleState is BundleInstallState.Downloading ||
+            bundleState is BundleInstallState.Verifying ||
+            bundleState is BundleInstallState.Extracting ||
+            bundleState is BundleInstallState.Finalizing
+
     val isAlpineBusy: Boolean
         get() = alpineState is AlpineInstaller.InstallState.Downloading ||
             alpineState is AlpineInstaller.InstallState.Verifying ||
@@ -126,7 +139,10 @@ class DashboardViewModel(
         viewModelScope.launch {
             runtimeRepository.alpineState.collect { alpineState ->
                 _uiState.update { current ->
-                    val updatedSetup = if (current.guidedSetupState is GuidedSetupState.PreparingSystem) {
+                    val updatedSetup = if (
+                        !current.isBundleBusy &&
+                        current.guidedSetupState is GuidedSetupState.PreparingSystem
+                    ) {
                         val progress = (alpineState as? AlpineInstaller.InstallState.Downloading)
                             ?.progressPercent ?: -1
                         GuidedSetupState.PreparingSystem(progressPercent = progress)
@@ -134,6 +150,53 @@ class DashboardViewModel(
                         current.guidedSetupState
                     }
                     current.copy(alpineState = alpineState, guidedSetupState = updatedSetup)
+                }
+            }
+        }
+        viewModelScope.launch {
+            runtimeRepository.bundleState.collect { bundleState ->
+                _uiState.update { current ->
+                    val updatedSetup = if (current.isGuidedSetupRunning) {
+                        when (bundleState) {
+                            BundleInstallState.Checking ->
+                                GuidedSetupState.PreparingSystem(
+                                    stepLabel = "Step 1 of 2: Checking server bundle…",
+                                    progressPercent = -1,
+                                )
+                            is BundleInstallState.Downloading -> {
+                                val dlMb = bundleState.downloadedBytes / (1024L * 1024L)
+                                val totalMb = (bundleState.totalBytes / (1024L * 1024L)).coerceAtLeast(1L)
+                                val label = if (bundleState.progressPercent in 0..100) {
+                                    "Step 1 of 2: Downloading server bundle ($dlMb MB / $totalMb MB • ${bundleState.progressPercent}%)"
+                                } else {
+                                    "Step 1 of 2: Downloading server bundle ($dlMb MB)"
+                                }
+                                GuidedSetupState.PreparingSystem(
+                                    stepLabel = label,
+                                    progressPercent = bundleState.progressPercent,
+                                )
+                            }
+                            BundleInstallState.Verifying ->
+                                GuidedSetupState.PreparingSystem(
+                                    stepLabel = "Step 1 of 2: Verifying server bundle…",
+                                    progressPercent = -1,
+                                )
+                            is BundleInstallState.Extracting -> {
+                                val countText = String.format(Locale.US, "%,d", bundleState.entriesExtracted)
+                                GuidedSetupState.InstallingN8n(
+                                    stepLabel = "Step 2 of 2: Unpacking server files ($countText files unpacked…)",
+                                )
+                            }
+                            BundleInstallState.Finalizing ->
+                                GuidedSetupState.InstallingN8n(
+                                    stepLabel = "Step 2 of 2: Finishing server setup…",
+                                )
+                            else -> current.guidedSetupState
+                        }
+                    } else {
+                        current.guidedSetupState
+                    }
+                    current.copy(bundleState = bundleState, guidedSetupState = updatedSetup)
                 }
             }
         }
@@ -241,7 +304,7 @@ class DashboardViewModel(
     }
 
     fun onRunGuidedSetup() {
-        if (_uiState.value.isGuidedSetupRunning || _uiState.value.isAlpineBusy) return
+        if (_uiState.value.isGuidedSetupRunning || _uiState.value.isAlpineBusy || _uiState.value.isBundleBusy) return
         viewModelScope.launch {
             _uiState.update { it.copy(errorMessage = null) }
             if (!_uiState.value.nativeBinariesReady) {
@@ -256,6 +319,62 @@ class DashboardViewModel(
                 }
                 return@launch
             }
+
+            val alpineReady = _uiState.value.alpineState is AlpineInstaller.InstallState.Ready
+            val n8nInstalled = _uiState.value.isN8nInstalled
+            if (!alpineReady && !n8nInstalled) {
+                _uiState.update {
+                    it.copy(
+                        guidedSetupState = GuidedSetupState.PreparingSystem(
+                            stepLabel = "Step 1 of 2: Checking server bundle…",
+                        ),
+                    )
+                }
+                val bundleResult = runtimeRepository.installRuntimeBundle()
+                if (bundleResult.isSuccess) {
+                    _uiState.update {
+                        it.copy(
+                            guidedSetupState = GuidedSetupState.Completed,
+                            userMessage = "Your server is ready to start!",
+                        )
+                    }
+                    refreshAll()
+                    return@launch
+                }
+                val bundleErr = bundleResult.exceptionOrNull()
+                if (bundleErr is InsufficientStorageException) {
+                    _uiState.update {
+                        it.copy(
+                            guidedSetupState = GuidedSetupState.Failed(
+                                stepLabel = "Step 1 of 2: Preparing system…",
+                                message = bundleErr.message ?: "Not enough free storage.",
+                            ),
+                        )
+                    }
+                    refreshAll()
+                    return@launch
+                }
+                if (bundleErr is BundleFallbackException) {
+                    LogStore.append(
+                        "GuidedSetup",
+                        "Pre-built runtime bundle unavailable (${bundleErr.message}); falling back to standard Alpine + n8n setup",
+                        LogStore.Level.INFO,
+                    )
+                } else {
+                    val errMsg = bundleErr?.message ?: "Could not unpack server bundle."
+                    _uiState.update {
+                        it.copy(
+                            guidedSetupState = GuidedSetupState.Failed(
+                                stepLabel = "Step 2 of 2: Unpacking server files…",
+                                message = errMsg,
+                            ),
+                        )
+                    }
+                    refreshAll()
+                    return@launch
+                }
+            }
+
             if (_uiState.value.alpineState !is AlpineInstaller.InstallState.Ready) {
                 _uiState.update { it.copy(guidedSetupState = GuidedSetupState.PreparingSystem()) }
                 val alpineResult = runtimeRepository.installAlpine()

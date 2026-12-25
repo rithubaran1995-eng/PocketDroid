@@ -493,7 +493,7 @@ private fun GuidedSetupCard(
     onStartSetup: () -> Unit,
 ) {
     val setupState = uiState.guidedSetupState
-    val isBusy = uiState.isGuidedSetupRunning || uiState.isAlpineBusy
+    val isBusy = uiState.isGuidedSetupRunning || uiState.isAlpineBusy || uiState.isBundleBusy
     SectionCard(
         title = "Welcome to Pocket Droid",
         trailing = {

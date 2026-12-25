@@ -118,6 +118,42 @@ class AlpineRuntimeTest {
         TarGzExtractor.extract(archive, targetDir, posixOps = noopOps)
     }
 
+    @Test
+    fun extractSkipsSpecialFifoAndDeviceEntries() {
+        val archive = tempFolder.newFile("special.tar.gz")
+        val targetDir = tempFolder.newFolder("rootfs-special")
+
+        createArchive(archive) { tar ->
+            val fifoEntry = TarArchiveEntry("dev/initctl", TarArchiveEntry.LF_FIFO)
+            tar.putArchiveEntry(fifoEntry)
+            tar.closeArchiveEntry()
+
+            val charEntry = TarArchiveEntry("dev/null", TarArchiveEntry.LF_CHR)
+            tar.putArchiveEntry(charEntry)
+            tar.closeArchiveEntry()
+
+            val fileBytes = "ok".toByteArray()
+            val fileEntry = TarArchiveEntry("etc/release").apply {
+                size = fileBytes.size.toLong()
+            }
+            tar.putArchiveEntry(fileEntry)
+            tar.write(fileBytes)
+            tar.closeArchiveEntry()
+        }
+
+        val noopOps = object : TarGzExtractor.PosixOps {
+            override fun symlink(target: String, path: String) = Unit
+            override fun hardlink(target: String, path: String) = Unit
+            override fun chmod(path: String, mode: Int) = Unit
+        }
+
+        val count = TarGzExtractor.extract(archive, targetDir, posixOps = noopOps)
+        assertEquals(1, count)
+        assertEquals("ok", File(targetDir, "etc/release").readText())
+        assertTrue(!File(targetDir, "dev/initctl").exists())
+        assertTrue(!File(targetDir, "dev/null").exists())
+    }
+
     private fun createArchive(file: File, populate: (TarArchiveOutputStream) -> Unit) {
         FileOutputStream(file).use { out ->
             GzipCompressorOutputStream(out).use { gzip ->

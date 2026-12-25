@@ -36,6 +36,7 @@ object TarGzExtractor {
         archiveFile: File,
         targetDir: File,
         posixOps: PosixOps = androidPosixOps,
+        progressInterval: Int = DEFAULT_PROGRESS_INTERVAL,
         onProgress: (entriesExtracted: Int) -> Unit = {},
     ): Int {
         if (!targetDir.exists() && !targetDir.mkdirs()) {
@@ -58,6 +59,12 @@ object TarGzExtractor {
                 TarArchiveInputStream(gzip).use { tar ->
                     while (true) {
                         val entry: TarArchiveEntry = tar.nextEntry ?: break
+                        // Safely ignore device nodes, FIFOs, sockets, and unknown special entries.
+                        if (entry.isCharacterDevice || entry.isBlockDevice || entry.isFIFO ||
+                            (!entry.isDirectory && !entry.isSymbolicLink && !entry.isLink && !entry.isFile)
+                        ) {
+                            continue
+                        }
                         val destFile = resolveSafeDestination(
                             targetDir = targetDir,
                             rootCanonical = rootCanonical,
@@ -111,7 +118,7 @@ object TarGzExtractor {
                         }
 
                         count += 1
-                        if (count % PROGRESS_INTERVAL == 0) {
+                        if (progressInterval > 0 && count % progressInterval == 0) {
                             onProgress(count)
                         }
                     }
@@ -162,5 +169,5 @@ object TarGzExtractor {
     private const val MODE_MASK = 0x1FF // 0777
     private const val OWNER_RW = 0x180  // 0600
     private const val OWNER_RWX = 0x1C0 // 0700
-    private const val PROGRESS_INTERVAL = 100
+    const val DEFAULT_PROGRESS_INTERVAL = 250
 }

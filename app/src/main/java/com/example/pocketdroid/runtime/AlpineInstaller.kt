@@ -141,6 +141,11 @@ class AlpineInstaller(
         paths.markerFile.writeText(version)
     }
 
+    internal fun markReady(version: String) {
+        preferences.alpineVersion = version
+        _state.value = InstallState.Ready(version)
+    }
+
     private fun fetchExpectedSha256(urlString: String): String {
         val connection = openConnection(urlString)
         try {

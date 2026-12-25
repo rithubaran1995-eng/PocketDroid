@@ -11,6 +11,9 @@ import com.example.pocketdroid.N8nModule
 import com.example.pocketdroid.SupervisorService
 import com.example.pocketdroid.runtime.AlpineDiagnostics
 import com.example.pocketdroid.runtime.AlpineInstaller
+import com.example.pocketdroid.runtime.BundleInstallState
+import com.example.pocketdroid.runtime.RuntimeBundleInstaller
+import com.example.pocketdroid.runtime.RuntimeBundleManifest
 import com.example.pocketdroid.runtime.RuntimePaths
 import com.example.pocketdroid.runtime.TarGzArchiver
 import com.example.pocketdroid.runtime.TarGzExtractor
@@ -34,6 +37,7 @@ class RuntimeRepository(
     context: Context,
     private val paths: RuntimePaths,
     private val installer: AlpineInstaller,
+    private val bundleInstaller: RuntimeBundleInstaller,
     private val diagnostics: AlpineDiagnostics,
     private val settingsRepository: SettingsRepository,
     private val modulesRepository: ModulesRepository,
@@ -41,6 +45,7 @@ class RuntimeRepository(
     private val appContext = context.applicationContext
 
     val alpineState: StateFlow<AlpineInstaller.InstallState> = installer.state
+    val bundleState: StateFlow<BundleInstallState> = bundleInstaller.state
 
     private data class PendingImportSession(
         val tempArchive: File,
@@ -74,6 +79,14 @@ class RuntimeRepository(
 
     suspend fun installAlpine(forceReinstall: Boolean = false): Result<String> {
         return installer.install(forceReinstall = forceReinstall)
+    }
+
+    suspend fun installRuntimeBundle(forceReinstall: Boolean = false): Result<RuntimeBundleManifest> {
+        val result = bundleInstaller.install(forceReinstall = forceReinstall)
+        if (result.isSuccess) {
+            modulesRepository.refreshModules()
+        }
+        return result
     }
 
     suspend fun runSmokeTest(): Result<Int> = withContext(Dispatchers.IO) {
