@@ -113,6 +113,13 @@ fun SettingsRoute(
         }
     }
 
+    LaunchedEffect(uiState.requestBackupFolderEvent) {
+        if (uiState.requestBackupFolderEvent) {
+            backupFolderLauncher.launch(null)
+            viewModel.onBackupFolderRequestConsumed()
+        }
+    }
+
     LaunchedEffect(uiState.requestBatterySettingsEvent) {
         if (uiState.requestBatterySettingsEvent) {
             context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
@@ -140,7 +147,7 @@ fun SettingsRoute(
         onOnlyWhileChargingChanged = viewModel::onOnlyWhileChargingChanged,
         onLogsInMemoryOnlyChanged = viewModel::onLogsInMemoryOnlyChanged,
         onBackupScheduleChanged = viewModel::onBackupScheduleChanged,
-        onChooseBackupFolder = { backupFolderLauncher.launch(null) },
+        onChooseBackupFolder = viewModel::onRequestChooseBackupFolder,
         onDeveloperModeChanged = viewModel::onDeveloperModeChanged,
         onAllowLanAccessChanged = viewModel::onAllowLanAccessChanged,
         onWebhookUrlDraftChanged = viewModel::onWebhookUrlDraftChanged,
@@ -148,7 +155,7 @@ fun SettingsRoute(
         onClearWebhookUrl = viewModel::onClearWebhookUrl,
         onRestartN8n = viewModel::onRestartN8n,
         onNodeHeapChanged = viewModel::onNodeHeapChanged,
-        onBackupN8nData = viewModel::onCreateLocalBackup,
+        onBackupN8nData = viewModel::onBackUpN8nDataClicked,
         onExportBackupToPhone = { exportBackupLauncher.launch(BackupBundle.buildBackupFileName()) },
         onImportBackup = {
             importBackupLauncher.launch(
@@ -360,13 +367,20 @@ fun SettingsContent(
             SectionCard(title = "Backup & Restore") {
                 Text(
                     text = if (uiState.developerMode) {
-                        "Backs up and restores n8n app data only (/root/.n8n excluding .cache, plus /root/.n8n-files). Local backups are saved to /root/backups/n8n. Never alters Pocket Droid settings."
+                        "Backs up and restores n8n app data only (/root/.n8n excluding .cache, plus /root/.n8n-files) to your linked phone folder so backups survive uninstalls. Never alters Pocket Droid settings."
                     } else {
-                        "Backs up and restores n8n app data only (workflows, credentials, database, and workflow files). Pocket Droid settings are never changed."
+                        "Backs up and restores n8n app data only (workflows, credentials, database, and workflow files) to a folder on your phone so backups survive uninstalls. Pocket Droid settings are never changed."
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (uiState.backupFolderPermissionRevoked) {
+                    Text(
+                        text = "Permission for your previous backup folder was revoked. Please choose your folder again.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
                 if (uiState.backupError != null) {
                     ErrorBanner(
                         message = uiState.backupError,
@@ -376,6 +390,16 @@ fun SettingsContent(
                 if (uiState.isBackingUp || uiState.isImporting) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
+                OutlinedActionButton(
+                    text = if (uiState.isBackupFolderLinked && uiState.backupFolderLabel != null) {
+                        "Backup folder: ${uiState.backupFolderLabel}"
+                    } else {
+                        "Choose Phone Backup Folder"
+                    },
+                    onClick = onChooseBackupFolder,
+                    icon = Icons.Outlined.FolderOpen,
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 TonalActionButton(
                     text = if (uiState.isBackingUp) "Backing up n8n data…" else "Back Up n8n Data",
                     onClick = onBackupN8nData,
@@ -384,17 +408,17 @@ fun SettingsContent(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedActionButton(
-                    text = "Export Backup to Phone",
-                    onClick = onExportBackupToPhone,
-                    enabled = !uiState.isBackingUp && !uiState.isImporting,
-                    icon = Icons.Outlined.FileUpload,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedActionButton(
                     text = if (uiState.isImporting) "Restoring n8n data…" else "Restore from Phone File",
                     onClick = onImportBackup,
                     enabled = !uiState.isBackingUp && !uiState.isImporting,
                     icon = Icons.Outlined.Restore,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedActionButton(
+                    text = "Save Copy Elsewhere…",
+                    onClick = onExportBackupToPhone,
+                    enabled = !uiState.isBackingUp && !uiState.isImporting,
+                    icon = Icons.Outlined.FileUpload,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 if (uiState.lastBackupPath != null) {
@@ -426,10 +450,10 @@ fun SettingsContent(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = if (uiState.backupFolderLabel != null) {
+                    text = if (uiState.isBackupFolderLinked && uiState.backupFolderLabel != null) {
                         "Saves automatically to ${uiState.backupFolderLabel} when battery is not low and keeps the last 3 copies."
                     } else {
-                        "Saves automatically to Files › Backups (/root/backups/n8n) when battery is not low and keeps the last 3 copies. Pick a phone folder below to save externally instead."
+                        "Choose a phone backup folder above to turn on Daily or Weekly automatic backups (keeps the last 3 copies)."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -444,16 +468,6 @@ fun SettingsContent(
                         )
                     }
                 }
-                OutlinedActionButton(
-                    text = if (uiState.backupFolderLabel != null) {
-                        "Folder: ${uiState.backupFolderLabel}"
-                    } else {
-                        "Choose backup folder"
-                    },
-                    onClick = onChooseBackupFolder,
-                    icon = Icons.Outlined.FolderOpen,
-                    modifier = Modifier.fillMaxWidth(),
-                )
                 if (uiState.lastAutoBackupAtMs > 0L) {
                     val fmt = remember { SimpleDateFormat("MMM d, yyyy HH:mm", Locale.US) }
                     Text(
@@ -652,6 +666,7 @@ private fun SettingsEverydayPreview() {
                 logsInMemoryOnly = false,
                 backupSchedule = BackupSchedule.DAILY,
                 backupFolderLabel = "PocketDroidBackups",
+                isBackupFolderLinked = true,
                 allowLanAccess = true,
                 batteryOptExempt = true,
             ),

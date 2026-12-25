@@ -5,7 +5,6 @@ import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.pocketdroid.data.BackupEntry
-import com.example.pocketdroid.data.BackupLocation
 import com.example.pocketdroid.data.BackupPreview
 import com.example.pocketdroid.data.FilesRepository
 import com.example.pocketdroid.data.RuntimeRepository
@@ -79,13 +78,17 @@ data class FilesUiState(
     val sqlitePromptTarget: RootfsEntry? = null,
     val sqliteInspector: SqliteInspectorState? = null,
     val backupEntries: List<BackupEntry> = emptyList(),
+    val backupFolderUri: String? = null,
+    val backupFolderLabel: String? = null,
+    val isBackupFolderLinked: Boolean = false,
+    val backupFolderPermissionRevoked: Boolean = false,
     val isBackingUp: Boolean = false,
     val isRestoring: Boolean = false,
     val pendingRestore: BackupPreview? = null,
     val deleteBackupTarget: BackupEntry? = null,
 ) {
     val isBackupsView: Boolean
-        get() = currentPath == EverydayPresentation.BACKUPS_PATH
+        get() = currentPath == EverydayPresentation.BACKUPS_VIRTUAL_PATH
 
     val filteredEntries: List<RootfsEntry>
         get() = EverydayPresentation.filterEntriesByName(entries, searchQuery)
@@ -124,12 +127,16 @@ class FilesViewModel(
             settingsRepository.settings.collect { settings ->
                 val folderChanged = lastBackupFolderUri != settings.backupFolderUri
                 lastBackupFolderUri = settings.backupFolderUri
+                val hasPerm = settingsRepository.hasBackupFolderPermission(settings.backupFolderUri)
+                val revoked = !settings.backupFolderUri.isNullOrBlank() && !hasPerm
                 _uiState.update { current ->
-                    if (current.developerMode == settings.developerMode) {
-                        current
-                    } else {
-                        current.copy(developerMode = settings.developerMode)
-                    }
+                    current.copy(
+                        developerMode = settings.developerMode,
+                        backupFolderUri = settings.backupFolderUri,
+                        backupFolderLabel = settings.backupFolderLabel,
+                        isBackupFolderLinked = !settings.backupFolderUri.isNullOrBlank() && hasPerm,
+                        backupFolderPermissionRevoked = revoked,
+                    )
                 }
                 if (folderChanged && _uiState.value.isBackupsView) {
                     refresh()
@@ -161,6 +168,54 @@ class FilesViewModel(
 
     fun loadDirectory(alpinePath: String, fallbackToMyFolder: Boolean = false) {
         viewModelScope.launch {
+            if (alpinePath == EverydayPresentation.BACKUPS_VIRTUAL_PATH) {
+                val settings = settingsRepository.settings.value
+                val uriRaw = settings.backupFolderUri
+                val hasPerm = settingsRepository.hasBackupFolderPermission(uriRaw)
+                val revoked = !uriRaw.isNullOrBlank() && !hasPerm
+                _uiState.update {
+                    it.copy(
+                        isLoading = true,
+                        currentPath = EverydayPresentation.BACKUPS_VIRTUAL_PATH,
+                        backupFolderUri = uriRaw,
+                        backupFolderLabel = settings.backupFolderLabel,
+                        isBackupFolderLinked = !uriRaw.isNullOrBlank() && hasPerm,
+                        backupFolderPermissionRevoked = revoked,
+                        errorMessage = null,
+                    )
+                }
+                val backupsResult = if (!uriRaw.isNullOrBlank() && hasPerm) {
+                    filesRepository.listBackups(uriRaw)
+                } else {
+                    Result.success(emptyList())
+                }
+                _uiState.update { state ->
+                    backupsResult.fold(
+                        onSuccess = { backups ->
+                            state.copy(
+                                isLoading = false,
+                                currentPath = EverydayPresentation.BACKUPS_VIRTUAL_PATH,
+                                backupEntries = backups,
+                                entries = emptyList(),
+                                searchQuery = if (state.currentPath != alpinePath) "" else state.searchQuery,
+                                errorMessage = null,
+                            )
+                        },
+                        onFailure = { err ->
+                            state.copy(
+                                isLoading = false,
+                                currentPath = EverydayPresentation.BACKUPS_VIRTUAL_PATH,
+                                backupEntries = emptyList(),
+                                entries = emptyList(),
+                                backupFolderPermissionRevoked = err is SecurityException,
+                                isBackupFolderLinked = if (err is SecurityException) false else state.isBackupFolderLinked,
+                                errorMessage = err.message ?: "Unable to read backup folder",
+                            )
+                        },
+                    )
+                }
+                return@launch
+            }
             val ready = filesRepository.isRootfsReady()
             if (!ready) {
                 _uiState.update {
@@ -174,20 +229,6 @@ class FilesViewModel(
                 return@launch
             }
             _uiState.update { it.copy(isLoading = true, isRootfsReady = true, errorMessage = null) }
-            if (alpinePath == EverydayPresentation.BACKUPS_PATH) {
-                val backups = filesRepository.listBackups(settingsRepository.settings.value.backupFolderUri)
-                _uiState.update { state ->
-                    state.copy(
-                        isLoading = false,
-                        currentPath = EverydayPresentation.BACKUPS_PATH,
-                        backupEntries = backups,
-                        entries = emptyList(),
-                        searchQuery = if (state.currentPath != alpinePath) "" else state.searchQuery,
-                        errorMessage = null,
-                    )
-                }
-                return@launch
-            }
             val result = filesRepository.listDirectory(alpinePath, _uiState.value.showHidden)
             if (result.isFailure && fallbackToMyFolder && alpinePath != EverydayPresentation.MY_FOLDER_PATH) {
                 val fallback = filesRepository.listDirectory(
@@ -680,18 +721,40 @@ class FilesViewModel(
         _uiState.update { it.copy(copyTextEvent = alpinePath) }
     }
 
+    fun onBackupFolderSelected(uri: Uri, displayLabel: String) {
+        viewModelScope.launch {
+            settingsRepository.setBackupFolder(uri.toString(), displayLabel)
+            _uiState.update {
+                it.copy(userMessage = "Backup folder linked: $displayLabel")
+            }
+            if (_uiState.value.isBackupsView) {
+                refresh()
+            }
+        }
+    }
+
     fun onCreateBackupNow() {
         val repo = runtimeRepository ?: return
         if (_uiState.value.isBackingUp || _uiState.value.isRestoring) return
+        val folderUri = _uiState.value.backupFolderUri
+        if (folderUri.isNullOrBlank() || !_uiState.value.isBackupFolderLinked) {
+            _uiState.update {
+                it.copy(errorMessage = "Choose a phone backup folder first.")
+            }
+            return
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(isBackingUp = true, errorMessage = null) }
-            val result = repo.createLocalAppDataBackup()
+            val result = repo.exportAppDataBackupToTree(
+                treeUri = folderUri.toUri(),
+                pruneMaxKeep = null,
+            )
             _uiState.update { current ->
                 result.fold(
-                    onSuccess = {
+                    onSuccess = { summary ->
                         current.copy(
                             isBackingUp = false,
-                            userMessage = "n8n backup saved",
+                            userMessage = "Saved ${summary.fileName} to phone folder",
                         )
                     },
                     onFailure = { err ->
@@ -713,17 +776,7 @@ class FilesViewModel(
         if (_uiState.value.isBackingUp || _uiState.value.isRestoring) return
         viewModelScope.launch {
             _uiState.update { it.copy(isRestoring = true, errorMessage = null) }
-            val result = when (entry.location) {
-                BackupLocation.INTERNAL -> {
-                    val path = entry.alpinePath ?: return@launch
-                    val hostFile = filesRepository.resolveHostFile(path)
-                    repo.inspectBackupFromFile(hostFile, entry.fileName)
-                }
-                BackupLocation.PHONE_FOLDER -> {
-                    val uri = entry.documentUri?.toUri() ?: return@launch
-                    repo.inspectBackupFromUri(uri)
-                }
-            }
+            val result = repo.inspectBackupFromUri(entry.documentUri.toUri())
             _uiState.update { current ->
                 result.fold(
                     onSuccess = { preview ->
@@ -807,16 +860,6 @@ class FilesViewModel(
                 )
             }
             if (result.isSuccess) refresh()
-        }
-    }
-
-    fun onRequestExportBackup(entry: BackupEntry) {
-        val path = entry.alpinePath ?: return
-        _uiState.update {
-            it.copy(
-                exportPathPending = path,
-                launchExportEvent = entry.fileName,
-            )
         }
     }
 

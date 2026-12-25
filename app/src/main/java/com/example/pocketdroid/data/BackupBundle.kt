@@ -86,10 +86,6 @@ object BackupBundle {
     const val WORKFLOW_FILES_ROOT_PREFIX = "n8n-files"
     const val BACKUP_PREFIX = "n8n-backup-"
     const val LEGACY_BACKUP_PREFIX = "pocketdroid-backup-"
-    const val BACKUPS_ALPINE_PATH = "/root/backups"
-    const val N8N_BACKUPS_ALPINE_PATH = "/root/backups/n8n"
-    const val N8N_BACKUPS_REL_PATH = "root/backups/n8n"
-    const val LEGACY_BACKUPS_REL_PATH = "root/backups"
     const val MAX_MANIFEST_BYTES = 1024 * 1024 // 1 MiB safety cap
 
     private val STAMP_REGEX = Regex("""(\d{8}-\d{6})""")
@@ -109,9 +105,12 @@ object BackupBundle {
         return json.decodeFromString(BackupManifest.serializer(), raw)
     }
 
-    fun buildBackupFileName(now: Date = Date()): String {
+    fun buildBackupFileName(
+        now: Date = Date(),
+        prefix: String = BACKUP_PREFIX,
+    ): String {
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(now)
-        return "$BACKUP_PREFIX$stamp.tar.gz"
+        return "$prefix$stamp.tar.gz"
     }
 
     fun isBackupFileName(name: String): Boolean {

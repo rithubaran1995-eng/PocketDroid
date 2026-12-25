@@ -98,7 +98,7 @@ class RuntimeRepository(
             displayName = "n8n",
             includePaths = listOf("/root/.n8n", "/root/.n8n-files"),
             excludeSubpaths = listOf("/root/.n8n/.cache"),
-            internalBackupDir = BackupBundle.N8N_BACKUPS_ALPINE_PATH,
+            backupFilePrefix = BackupBundle.BACKUP_PREFIX,
         )
     }
 
@@ -112,10 +112,8 @@ class RuntimeRepository(
 
         for (alpinePath in spec.includePaths) {
             val normalized = alpinePath.trim().trimEnd('/')
-            // Never archive backups folders recursively.
-            if (normalized == BackupBundle.BACKUPS_ALPINE_PATH ||
-                normalized.startsWith("${BackupBundle.BACKUPS_ALPINE_PATH}/")
-            ) {
+            // Never archive any backups folder recursively.
+            if (normalized == "/root/backups" || normalized.startsWith("/root/backups/")) {
                 continue
             }
             val relPath = normalized.removePrefix("/")
@@ -174,79 +172,11 @@ class RuntimeRepository(
         return entryCount to hasWorkflowFiles
     }
 
-    /**
-     * Creates a local app-data-only backup inside the module's isolated backup folder
-     * (/root/backups/n8n/n8n-backup-YYYYMMDD-HHMMSS.tar.gz), pruning ONLY after write succeeds.
-     */
-    suspend fun createLocalAppDataBackup(
-        pruneMaxKeep: Int? = null,
-    ): Result<BackupSummary> = withContext(Dispatchers.IO) {
-        try {
-            val spec = resolveN8nBackupSpec()
-            val backupRelPath = spec.internalBackupDir.removePrefix("/")
-            val backupDir = File(paths.rootfsDir, backupRelPath).apply {
-                if (!exists() && !mkdirs()) {
-                    throw IOException("Failed to create backup directory: ${spec.internalBackupDir}")
-                }
-            }
-            val fileName = BackupBundle.buildBackupFileName()
-            val outputFile = File(backupDir, fileName)
-            val (entryCount, hasWorkflowFiles) = buildAppDataBackupArchive(outputFile, spec)
-
-            // Prune older archives ONLY after the new backup wrote successfully.
-            if (pruneMaxKeep != null) {
-                pruneLocalBackups(pruneMaxKeep)
-            }
-
-            val sizeBytes = outputFile.length()
-            val sizeKb = (sizeBytes / 1024L).coerceAtLeast(1L)
-            val displayPath = "${spec.internalBackupDir}/$fileName"
-            val wfLabel = if (hasWorkflowFiles) " + workflow files" else ""
-            LogStore.append(
-                TAG,
-                "Backed up n8n app data$wfLabel ($entryCount entries, $sizeKb KB, excluding .cache) to $displayPath",
-                LogStore.Level.INFO,
-            )
-            Result.success(
-                BackupSummary(
-                    fileName = fileName,
-                    entryCount = entryCount,
-                    archiveSizeBytes = sizeBytes,
-                    destinationLabel = displayPath,
-                    includesWorkflowFiles = hasWorkflowFiles,
-                )
-            )
-        } catch (e: Exception) {
-            val detail = "${e::class.java.simpleName}: ${e.message ?: "unknown error"}"
-            Log.e(TAG, "Local n8n backup failed: $detail", e)
-            LogStore.append(TAG, "Backup failed: $detail", LogStore.Level.ERROR)
-            Result.failure(IOException(detail, e))
-        }
-    }
-
-    private fun pruneLocalBackups(maxKeep: Int) {
-        try {
-            val n8nDir = File(paths.rootfsDir, BackupBundle.N8N_BACKUPS_REL_PATH)
-            val legacyDir = File(paths.rootfsDir, BackupBundle.LEGACY_BACKUPS_REL_PATH)
-            val allFiles = buildList {
-                n8nDir.listFiles()?.filter { it.isFile && BackupBundle.isBackupFileName(it.name) }?.let(::addAll)
-                legacyDir.listFiles()?.filter { it.isFile && BackupBundle.isBackupFileName(it.name) }?.let(::addAll)
-            }
-            val namesToDelete = BackupBundle.selectBackupsToPrune(allFiles.map { it.name }, maxKeep).toSet()
-            for (file in allFiles) {
-                if (file.name in namesToDelete) {
-                    runCatching { file.delete() }
-                }
-            }
-        } catch (_: Exception) {
-            // Best-effort pruning; never fail a completed backup.
-        }
-    }
-
     suspend fun exportAppDataBackupToUri(destinationUri: Uri): Result<BackupSummary> = withContext(Dispatchers.IO) {
         val tempArchive = File(appContext.cacheDir, EXPORT_TEMP_FILE_NAME)
         try {
-            val (entryCount, hasWorkflowFiles) = buildAppDataBackupArchive(tempArchive)
+            val spec = resolveN8nBackupSpec()
+            val (entryCount, hasWorkflowFiles) = buildAppDataBackupArchive(tempArchive, spec)
 
             val outputStream = appContext.contentResolver.openOutputStream(destinationUri, "wt")
                 ?: throw IOException("Unable to open selected file for writing")
@@ -257,7 +187,8 @@ class RuntimeRepository(
                 out.flush()
             }
 
-            val fileName = resolveDisplayName(destinationUri) ?: BackupBundle.buildBackupFileName()
+            val fileName = resolveDisplayName(destinationUri)
+                ?: BackupBundle.buildBackupFileName(prefix = spec.backupFilePrefix)
             val sizeBytes = tempArchive.length()
             val sizeKb = (sizeBytes / 1024L).coerceAtLeast(1L)
             val wfLabel = if (hasWorkflowFiles) " + workflow files" else ""
@@ -285,17 +216,27 @@ class RuntimeRepository(
         }
     }
 
+    /**
+     * Exports an app-data-only backup directly to the user's linked phone folder (SAF tree URI).
+     * Manual backups pass [pruneMaxKeep] = null so older manual backups are never silently deleted.
+     * Scheduled backups pass [pruneMaxKeep] = ScheduledBackupScheduler.MAX_BACKUPS_TO_KEEP (3),
+     * pruning ONLY after the new archive writes cleanly.
+     */
     suspend fun exportAppDataBackupToTree(
         treeUri: Uri,
-        maxKeep: Int = ScheduledBackupScheduler.MAX_BACKUPS_TO_KEEP,
+        pruneMaxKeep: Int? = null,
     ): Result<BackupSummary> = withContext(Dispatchers.IO) {
         val tempArchive = File(appContext.cacheDir, AUTO_EXPORT_TEMP_FILE_NAME)
         try {
-            val (entryCount, hasWorkflowFiles) = buildAppDataBackupArchive(tempArchive)
+            if (!BackupFolderPermissions.hasReadWritePermission(appContext, treeUri.toString())) {
+                throw IOException("Backup folder permission was revoked. Please choose your backup folder again.")
+            }
+            val spec = resolveN8nBackupSpec()
+            val (entryCount, hasWorkflowFiles) = buildAppDataBackupArchive(tempArchive, spec)
 
             val parentDocId = DocumentsContract.getTreeDocumentId(treeUri)
             val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocId)
-            val fileName = BackupBundle.buildBackupFileName()
+            val fileName = BackupBundle.buildBackupFileName(prefix = spec.backupFilePrefix)
             val targetDocUri = DocumentsContract.createDocument(
                 appContext.contentResolver,
                 parentDocUri,
@@ -313,13 +254,17 @@ class RuntimeRepository(
             }
 
             // Prune older archives ONLY after the new archive finished writing.
-            pruneOldBackupsInTree(treeUri, maxKeep.coerceAtLeast(1))
+            if (pruneMaxKeep != null) {
+                pruneOldBackupsInTree(treeUri, pruneMaxKeep.coerceAtLeast(1))
+            }
 
             val sizeBytes = tempArchive.length()
             val sizeKb = (sizeBytes / 1024L).coerceAtLeast(1L)
+            val wfLabel = if (hasWorkflowFiles) " + workflow files" else ""
+            val kindLabel = if (pruneMaxKeep != null) "scheduled" else "manual"
             LogStore.append(
                 TAG,
-                "Exported backup (scheduled n8n app data, $entryCount entries, $sizeKb KB) to $fileName",
+                "Saved $kindLabel backup (n8n app data$wfLabel, $entryCount entries, $sizeKb KB) to $fileName",
                 LogStore.Level.INFO,
             )
             Result.success(
@@ -333,8 +278,8 @@ class RuntimeRepository(
             )
         } catch (e: Exception) {
             val detail = "${e::class.java.simpleName}: ${e.message ?: "unknown error"}"
-            Log.e(TAG, "Scheduled backup failed: $detail", e)
-            LogStore.append(TAG, "Scheduled backup failed: $detail", LogStore.Level.ERROR)
+            Log.e(TAG, "Backup to phone folder failed: $detail", e)
+            LogStore.append(TAG, "Backup failed: $detail", LogStore.Level.ERROR)
             Result.failure(IOException(detail, e))
         } finally {
             if (tempArchive.exists()) tempArchive.delete()
@@ -383,31 +328,6 @@ class RuntimeRepository(
                 }
             }
             inspectArchiveFile(tempArchive, resolveDisplayName(sourceUri) ?: "backup.tar.gz")
-        } catch (e: Exception) {
-            if (tempArchive.exists()) tempArchive.delete()
-            val detail = "${e::class.java.simpleName}: ${e.message ?: "unknown error"}"
-            Log.e(TAG, "Backup inspection failed: $detail", e)
-            LogStore.append(TAG, "Backup inspection failed: $detail", LogStore.Level.ERROR)
-            Result.failure(IOException(detail, e))
-        }
-    }
-
-    suspend fun inspectBackupFromFile(
-        sourceFile: File,
-        displayName: String = sourceFile.name,
-    ): Result<BackupPreview> = withContext(Dispatchers.IO) {
-        clearPendingImport()
-        val tempArchive = File(appContext.cacheDir, IMPORT_TEMP_FILE_NAME)
-        try {
-            if (!sourceFile.isFile || sourceFile.length() == 0L) {
-                throw IOException("Selected backup file is empty or missing")
-            }
-            FileInputStream(sourceFile).use { input ->
-                FileOutputStream(tempArchive, false).use { output ->
-                    input.copyTo(output)
-                }
-            }
-            inspectArchiveFile(tempArchive, displayName)
         } catch (e: Exception) {
             if (tempArchive.exists()) tempArchive.delete()
             val detail = "${e::class.java.simpleName}: ${e.message ?: "unknown error"}"
@@ -483,6 +403,10 @@ class RuntimeRepository(
             ?: return@withContext Result.failure(IOException("No backup selected for restore"))
         val stagingRoot = File(paths.rootfsDir, RESTORE_STAGING_REL_PATH)
         try {
+            if (!paths.isRootfsInstalled()) {
+                throw IOException("Set up your server on Home before restoring app data.")
+            }
+
             // Never overwrite live SQLite files while n8n / SupervisorService is active.
             val n8nStatus = ModuleRegistry.findById(N8nModule.MODULE_ID)?.status()
             if (SupervisorService.isRunning.value ||

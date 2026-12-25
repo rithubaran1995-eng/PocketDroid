@@ -25,18 +25,29 @@ class ScheduledBackupWorker(
             return Result.success()
         }
 
-        val app = applicationContext as? PocketDroidApp ?: return Result.failure()
         val folderUriRaw = prefs.backupFolderUri
-        val result = if (!folderUriRaw.isNullOrBlank()) {
-            app.container.runtimeRepository.exportAppDataBackupToTree(
-                treeUri = folderUriRaw.toUri(),
-                maxKeep = ScheduledBackupScheduler.MAX_BACKUPS_TO_KEEP,
+        if (folderUriRaw.isNullOrBlank()) {
+            LogStore.append(
+                TAG,
+                "Scheduled backup skipped: no phone backup folder linked.",
+                LogStore.Level.WARN,
             )
-        } else {
-            app.container.runtimeRepository.createLocalAppDataBackup(
-                pruneMaxKeep = ScheduledBackupScheduler.MAX_BACKUPS_TO_KEEP,
-            )
+            return Result.success()
         }
+        if (!BackupFolderPermissions.hasReadWritePermission(applicationContext, folderUriRaw)) {
+            LogStore.append(
+                TAG,
+                "Scheduled backup skipped: permission for the linked phone folder was revoked.",
+                LogStore.Level.WARN,
+            )
+            return Result.success()
+        }
+
+        val app = applicationContext as? PocketDroidApp ?: return Result.failure()
+        val result = app.container.runtimeRepository.exportAppDataBackupToTree(
+            treeUri = folderUriRaw.toUri(),
+            pruneMaxKeep = ScheduledBackupScheduler.MAX_BACKUPS_TO_KEEP,
+        )
         return result.fold(
             onSuccess = {
                 prefs.lastAutoBackupAtMs = System.currentTimeMillis()
@@ -66,10 +77,20 @@ class ScheduledBackupWorker(
 object ScheduledBackupScheduler {
     const val UNIQUE_WORK_NAME = "pocketdroid_auto_backup"
     const val MAX_BACKUPS_TO_KEEP = 3
+    private const val TAG = "Backup"
 
     fun sync(context: Context, schedule: BackupSchedule, folderUri: String? = null) {
         val workManager = WorkManager.getInstance(context.applicationContext)
         if (schedule == BackupSchedule.OFF) {
+            workManager.cancelUniqueWork(UNIQUE_WORK_NAME)
+            return
+        }
+        if (folderUri.isNullOrBlank() || !BackupFolderPermissions.hasReadWritePermission(context, folderUri)) {
+            LogStore.append(
+                TAG,
+                "Automatic backups paused until a writable phone backup folder is selected.",
+                LogStore.Level.WARN,
+            )
             workManager.cancelUniqueWork(UNIQUE_WORK_NAME)
             return
         }

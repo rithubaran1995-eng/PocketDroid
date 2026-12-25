@@ -85,6 +85,11 @@ class SettingsRepository(
         _settings.value = readCurrentSettings()
     }
 
+    fun hasBackupFolderPermission(uriString: String? = preferences.backupFolderUri): Boolean {
+        val ctx = appContext ?: return !uriString.isNullOrBlank()
+        return BackupFolderPermissions.hasReadWritePermission(ctx, uriString)
+    }
+
     suspend fun refreshFromPreferences() = withContext(Dispatchers.IO) {
         _settings.value = readCurrentSettings()
     }

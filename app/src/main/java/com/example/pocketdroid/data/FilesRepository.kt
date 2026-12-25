@@ -42,64 +42,26 @@ class FilesRepository(
         fileManager.listDirectory(alpinePath, showHidden)
     }
 
-    /**
-     * Lists all n8n app backups from internal /root/backups/n8n, legacy /root/backups,
-     * and (if configured) the persisted external SAF phone backup folder, sorted newest first.
-     */
-    suspend fun listBackups(phoneFolderUri: String?): List<BackupEntry> = withContext(Dispatchers.IO) {
-        val entries = mutableListOf<BackupEntry>()
-
-        // Ensure per-app and root backup dirs exist lazily.
-        val n8nBackupDir = File(paths.rootfsDir, BackupBundle.N8N_BACKUPS_REL_PATH).apply { mkdirs() }
-        val legacyBackupDir = File(paths.rootfsDir, BackupBundle.LEGACY_BACKUPS_REL_PATH).apply { mkdirs() }
-
-        collectLocalBackups(n8nBackupDir, BackupBundle.N8N_BACKUPS_ALPINE_PATH, entries)
-        collectLocalBackups(legacyBackupDir, BackupBundle.BACKUPS_ALPINE_PATH, entries)
-
-        if (!phoneFolderUri.isNullOrBlank()) {
-            collectPhoneFolderBackups(phoneFolderUri.toUri(), entries)
-        }
-
-        entries.sortedWith(
-            compareByDescending<BackupEntry> { BackupBundle.extractBackupSortKey(it.fileName) }
-                .thenByDescending { it.lastModifiedMs }
-        )
+    fun hasPersistedBackupFolderPermission(phoneFolderUri: String?): Boolean {
+        return BackupFolderPermissions.hasReadWritePermission(appContext, phoneFolderUri)
     }
 
-    private fun collectLocalBackups(
-        dir: File,
-        alpineBasePath: String,
-        out: MutableList<BackupEntry>,
-    ) {
-        val children = dir.listFiles() ?: return
-        for (file in children) {
-            if (!file.isFile) continue
-            val name = file.name
-            if (!BackupBundle.isBackupFileName(name) &&
-                !name.lowercase().endsWith(".tar.gz") &&
-                !name.lowercase().endsWith(".tgz")
-            ) {
-                continue
-            }
-            val alpinePath = "$alpineBasePath/$name"
-            out.add(
-                BackupEntry(
-                    id = "internal:$alpinePath",
-                    fileName = name,
-                    sizeBytes = file.length(),
-                    lastModifiedMs = file.lastModified(),
-                    location = BackupLocation.INTERNAL,
-                    alpinePath = alpinePath,
-                )
+    /**
+     * Lists .tar.gz / .tgz archives from the user's linked phone backup folder (newest first).
+     * Never creates or scans any folder inside the Alpine rootfs.
+     */
+    suspend fun listBackups(phoneFolderUri: String?): Result<List<BackupEntry>> = withContext(Dispatchers.IO) {
+        if (phoneFolderUri.isNullOrBlank()) {
+            return@withContext Result.success(emptyList())
+        }
+        if (!hasPersistedBackupFolderPermission(phoneFolderUri)) {
+            return@withContext Result.failure(
+                SecurityException("Backup folder permission was revoked. Please choose your folder again.")
             )
         }
-    }
-
-    private fun collectPhoneFolderBackups(
-        treeUri: Uri,
-        out: MutableList<BackupEntry>,
-    ) {
-        try {
+        runCatching {
+            val entries = mutableListOf<BackupEntry>()
+            val treeUri = phoneFolderUri.toUri()
             val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
             val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, treeDocId)
             val projection = arrayOf(
@@ -122,38 +84,28 @@ class FilesRepository(
                     val size = if (cursor.isNull(2)) 0L else cursor.getLong(2)
                     val modified = if (cursor.isNull(3)) 0L else cursor.getLong(3)
                     val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
-                    out.add(
+                    entries.add(
                         BackupEntry(
                             id = "saf:$docUri",
+                            documentUri = docUri.toString(),
                             fileName = name,
                             sizeBytes = size,
                             lastModifiedMs = modified,
-                            location = BackupLocation.PHONE_FOLDER,
-                            documentUri = docUri.toString(),
                         )
                     )
                 }
             }
-        } catch (_: Exception) {
-            // Permission may have been revoked or folder moved; still show internal backups cleanly.
+            entries.sortedWith(
+                compareByDescending<BackupEntry> { BackupBundle.extractBackupSortKey(it.fileName) }
+                    .thenByDescending { it.lastModifiedMs }
+            )
         }
     }
 
     suspend fun deleteBackupEntry(entry: BackupEntry): Result<Unit> = withContext(Dispatchers.IO) {
-        when (entry.location) {
-            BackupLocation.INTERNAL -> {
-                val path = entry.alpinePath
-                    ?: return@withContext Result.failure(IOException("Missing internal backup path"))
-                fileManager.delete(path)
-            }
-            BackupLocation.PHONE_FOLDER -> {
-                val uriRaw = entry.documentUri
-                    ?: return@withContext Result.failure(IOException("Missing phone backup document URI"))
-                runCatching {
-                    val deleted = DocumentsContract.deleteDocument(contentResolver, uriRaw.toUri())
-                    if (!deleted) throw IOException("Unable to delete ${entry.fileName}")
-                }
-            }
+        runCatching {
+            val deleted = DocumentsContract.deleteDocument(contentResolver, entry.documentUri.toUri())
+            if (!deleted) throw IOException("Unable to delete ${entry.fileName}")
         }
     }
 

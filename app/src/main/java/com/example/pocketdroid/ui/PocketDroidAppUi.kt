@@ -1,5 +1,6 @@
 package com.example.pocketdroid.ui
 
+import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -68,6 +69,8 @@ import com.example.pocketdroid.ui.viewmodel.LogsViewModel
 import com.example.pocketdroid.ui.viewmodel.ModulesViewModel
 import com.example.pocketdroid.ui.viewmodel.PocketDroidViewModelFactory
 import com.example.pocketdroid.ui.viewmodel.SettingsViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -76,6 +79,8 @@ fun PocketDroidAppUi(
     widthSizeClass: WindowWidthSizeClass,
     viewModelFactory: PocketDroidViewModelFactory,
     onRequestNotificationPermission: () -> Unit,
+    incomingBackupUri: StateFlow<Uri?> = remember { MutableStateFlow(null) },
+    onIncomingBackupConsumed: () -> Unit = {},
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -111,8 +116,17 @@ fun PocketDroidAppUi(
     val settingsViewModel: SettingsViewModel = viewModel(factory = viewModelFactory)
 
     val settingsUiState by settingsViewModel.uiState.collectAsStateWithLifecycle()
+    val pendingIncomingUri by incomingBackupUri.collectAsStateWithLifecycle()
     val developerMode = settingsUiState.developerMode
     val destinations = remember(developerMode) { visibleDestinations(developerMode) }
+
+    LaunchedEffect(pendingIncomingUri) {
+        val uri = pendingIncomingUri ?: return@LaunchedEffect
+        // Inspect immediately while Android's temporary URI read grant is active.
+        settingsViewModel.onImportBackupUriSelected(uri)
+        navigateTo(SettingsRoute)
+        onIncomingBackupConsumed()
+    }
 
     val isTaskManager = currentDestination.isRoute(TaskManagerRoute::class)
     val isDevSubScreen = !developerMode && (

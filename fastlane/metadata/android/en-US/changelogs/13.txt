@@ -1,0 +1,5 @@
+Release v1.0.12:
+- Backups now save directly to a linked mobile phone folder (persisted SAF storage) so they survive app uninstalls and storage clears; internal /root/backups sandbox storage removed.
+- Added "Open with PocketDroid" (ACTION_VIEW) and "Share to PocketDroid" (ACTION_SEND) support to inspect and restore .tar.gz n8n backups from any file manager, Drive, or messaging app (app data only, with confirmation & running-server guard).
+- Updated Files › Backups (Phone Storage › Backups) with folder linking, permission-revocation recovery, drop-in backup listing, 1-tap Back Up Now, Restore, and Delete.
+- Manual backups preserve all copies; automatic Daily/Weekly backups write to the linked phone folder and keep the last 3 copies.

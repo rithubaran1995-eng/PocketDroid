@@ -2,6 +2,7 @@ package com.example.pocketdroid.ui.screens
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOff
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Link
@@ -74,7 +76,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.pocketdroid.data.BackupEntry
 import com.example.pocketdroid.data.BackupFormat
-import com.example.pocketdroid.data.BackupLocation
 import com.example.pocketdroid.runtime.RootfsEntry
 import com.example.pocketdroid.runtime.RootfsFileManager
 import com.example.pocketdroid.ui.components.BadgeTone
@@ -110,6 +111,20 @@ fun FilesRoute(
             } else {
                 viewModel.onImportFromUri(uri)
             }
+        }
+    }
+
+    val backupFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree(),
+    ) { uri ->
+        if (uri != null) {
+            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, flags) }
+            val label = uri.lastPathSegment
+                ?.substringAfter(':')
+                ?.ifBlank { null }
+                ?: uri.toString()
+            viewModel.onBackupFolderSelected(uri, label)
         }
     }
 
@@ -177,10 +192,10 @@ fun FilesRoute(
         onSqliteBackToTables = viewModel::onSqliteBackToTables,
         onDismissSqliteInspector = viewModel::onDismissSqliteInspector,
         onCreateBackupNow = viewModel::onCreateBackupNow,
+        onChooseBackupFolder = { backupFolderLauncher.launch(null) },
         onInspectBackupEntry = viewModel::onInspectBackupEntry,
         onConfirmBackupRestore = viewModel::onConfirmBackupRestore,
         onCancelBackupRestore = viewModel::onCancelBackupRestore,
-        onExportBackupEntry = viewModel::onRequestExportBackup,
         onDeleteBackupEntry = viewModel::onRequestDeleteBackup,
         onConfirmDeleteBackup = viewModel::onConfirmDeleteBackup,
         onDismissDeleteBackup = viewModel::onDismissDeleteBackup,
@@ -233,10 +248,10 @@ fun FilesContent(
     onSqliteBackToTables: () -> Unit = {},
     onDismissSqliteInspector: () -> Unit = {},
     onCreateBackupNow: () -> Unit = {},
+    onChooseBackupFolder: () -> Unit = {},
     onInspectBackupEntry: (BackupEntry) -> Unit = {},
     onConfirmBackupRestore: () -> Unit = {},
     onCancelBackupRestore: () -> Unit = {},
-    onExportBackupEntry: (BackupEntry) -> Unit = {},
     onDeleteBackupEntry: (BackupEntry) -> Unit = {},
     onConfirmDeleteBackup: () -> Unit = {},
     onDismissDeleteBackup: () -> Unit = {},
@@ -280,7 +295,7 @@ fun FilesContent(
             )
         }
 
-        if (!uiState.isRootfsReady) {
+        if (!uiState.isRootfsReady && !uiState.isBackupsView) {
             EmptyStateCard(
                 icon = Icons.Outlined.FolderOff,
                 title = "Server Files Not Ready",
@@ -302,7 +317,7 @@ fun FilesContent(
         ) {
             IconButton(
                 onClick = onNavigateUp,
-                enabled = uiState.currentPath != "/",
+                enabled = !uiState.isBackupsView && uiState.currentPath != "/",
                 modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
             ) {
                 Icon(Icons.Outlined.ArrowUpward, contentDescription = "Parent folder")
@@ -333,7 +348,7 @@ fun FilesContent(
                         },
                         modifier = Modifier
                             .defaultMinSize(minHeight = 48.dp)
-                            .clickable(enabled = !isLast) { onNavigateTo(segment.alpinePath) }
+                            .clickable(enabled = !isLast && !uiState.isBackupsView) { onNavigateTo(segment.alpinePath) }
                             .padding(horizontal = 4.dp, vertical = 14.dp),
                     )
                     if (!isLast) {
@@ -352,83 +367,85 @@ fun FilesContent(
             ) {
                 Icon(Icons.Outlined.Refresh, contentDescription = "Refresh folder")
             }
-            if (uiState.developerMode) {
-                IconButton(
-                    onClick = onToggleShowHidden,
-                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
-                ) {
-                    Icon(
-                        imageVector = if (uiState.showHidden) {
-                            Icons.Outlined.Visibility
-                        } else {
-                            Icons.Outlined.VisibilityOff
-                        },
-                        contentDescription = if (uiState.showHidden) "Hide system and hidden files" else "Show system and hidden files",
-                    )
-                }
-                IconButton(
-                    onClick = onOpenInShell,
-                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
-                ) {
-                    Icon(Icons.Outlined.Terminal, contentDescription = "Open in Terminal")
-                }
-            } else {
-                Box {
+            if (!uiState.isBackupsView) {
+                if (uiState.developerMode) {
                     IconButton(
-                        onClick = { overflowExpanded = true },
+                        onClick = onToggleShowHidden,
                         modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
                     ) {
-                        Icon(Icons.Outlined.MoreVert, contentDescription = "Folder options")
+                        Icon(
+                            imageVector = if (uiState.showHidden) {
+                                Icons.Outlined.Visibility
+                            } else {
+                                Icons.Outlined.VisibilityOff
+                            },
+                            contentDescription = if (uiState.showHidden) "Hide system and hidden files" else "Show system and hidden files",
+                        )
                     }
-                    DropdownMenu(
-                        expanded = overflowExpanded,
-                        onDismissRequest = { overflowExpanded = false },
+                    IconButton(
+                        onClick = onOpenInShell,
+                        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
                     ) {
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = if (uiState.showHidden) {
-                                        "Hide system & hidden files"
-                                    } else {
-                                        "Show system & hidden files"
-                                    },
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = if (uiState.showHidden) {
-                                        Icons.Outlined.VisibilityOff
-                                    } else {
-                                        Icons.Outlined.Visibility
-                                    },
-                                    contentDescription = null,
-                                )
-                            },
-                            onClick = {
-                                overflowExpanded = false
-                                onToggleShowHidden()
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(text = "Export folder as ZIP") },
-                            leadingIcon = {
-                                Icon(Icons.Outlined.FolderZip, contentDescription = null)
-                            },
-                            onClick = {
-                                overflowExpanded = false
-                                onExportZipFolder(uiState.currentPath)
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(text = "Open in Terminal") },
-                            leadingIcon = {
-                                Icon(Icons.Outlined.Terminal, contentDescription = null)
-                            },
-                            onClick = {
-                                overflowExpanded = false
-                                onOpenInShell()
-                            },
-                        )
+                        Icon(Icons.Outlined.Terminal, contentDescription = "Open in Terminal")
+                    }
+                } else {
+                    Box {
+                        IconButton(
+                            onClick = { overflowExpanded = true },
+                            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                        ) {
+                            Icon(Icons.Outlined.MoreVert, contentDescription = "Folder options")
+                        }
+                        DropdownMenu(
+                            expanded = overflowExpanded,
+                            onDismissRequest = { overflowExpanded = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = if (uiState.showHidden) {
+                                            "Hide system & hidden files"
+                                        } else {
+                                            "Show system & hidden files"
+                                        },
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (uiState.showHidden) {
+                                            Icons.Outlined.VisibilityOff
+                                        } else {
+                                            Icons.Outlined.Visibility
+                                        },
+                                        contentDescription = null,
+                                    )
+                                },
+                                onClick = {
+                                    overflowExpanded = false
+                                    onToggleShowHidden()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(text = "Export folder as ZIP") },
+                                leadingIcon = {
+                                    Icon(Icons.Outlined.FolderZip, contentDescription = null)
+                                },
+                                onClick = {
+                                    overflowExpanded = false
+                                    onExportZipFolder(uiState.currentPath)
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(text = "Open in Terminal") },
+                                leadingIcon = {
+                                    Icon(Icons.Outlined.Terminal, contentDescription = null)
+                                },
+                                onClick = {
+                                    overflowExpanded = false
+                                    onOpenInShell()
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -442,7 +459,7 @@ fun FilesContent(
                     onClick = { onNavigateTo(item.alpinePath) },
                     label = {
                         Text(
-                            text = if (uiState.developerMode) {
+                            text = if (uiState.developerMode && item.alpinePath != EverydayPresentation.BACKUPS_VIRTUAL_PATH) {
                                 "${item.label} (${item.alpinePath})"
                             } else {
                                 item.label
@@ -479,57 +496,148 @@ fun FilesContent(
         }
 
         if (uiState.isBackupsView) {
-            val backups = uiState.filteredBackupEntries
-            if (!uiState.isLoading && backups.isEmpty()) {
-                EmptyStateCard(
-                    icon = Icons.Outlined.History,
-                    title = if (uiState.searchQuery.isNotBlank()) "No Matching Backups" else "No Backups Yet",
-                    message = if (uiState.searchQuery.isNotBlank()) {
-                        "No backup archives match \"${uiState.searchQuery}\"."
-                    } else {
-                        "Tap Back Up Now to save your n8n workflows, credentials, database, and workflow files. Pocket Droid settings are never altered."
-                    },
-                    modifier = Modifier.weight(1f),
-                )
-            } else {
+            if (!uiState.isBackupFolderLinked) {
                 OutlinedCard(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
                 ) {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(vertical = 4.dp),
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        items(items = backups, key = { it.id }) { backup ->
-                            BackupEntryRow(
-                                entry = backup,
-                                onRestore = { onInspectBackupEntry(backup) },
-                                onExport = { onExportBackupEntry(backup) },
-                                onDelete = { onDeleteBackupEntry(backup) },
+                        Icon(
+                            imageVector = Icons.Outlined.FolderOpen,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(40.dp),
+                        )
+                        Text(
+                            text = if (uiState.backupFolderPermissionRevoked) {
+                                "Reconnect Your Backup Folder"
+                            } else {
+                                "Link a Phone Backup Folder"
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Text(
+                            text = if (uiState.backupFolderPermissionRevoked) {
+                                "Permission for your previous backup folder was revoked. Re-link it so your backups stay safe even if Pocket Droid is uninstalled."
+                            } else {
+                                "Backups are saved directly to a folder on your phone so they survive uninstalls and can be copied anywhere. Pocket Droid settings are never altered."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedButton(
+                            onClick = onChooseBackupFolder,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp),
+                        ) {
+                            Icon(Icons.Outlined.FolderOpen, contentDescription = null)
+                            Text(
+                                text = "Choose Phone Folder",
+                                modifier = Modifier.padding(start = 8.dp),
                             )
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        }
+                        TextButton(
+                            onClick = onImportFile,
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        ) {
+                            Icon(Icons.Outlined.Restore, contentDescription = null)
+                            Text(
+                                text = "Restore from File",
+                                modifier = Modifier.padding(start = 8.dp),
+                            )
                         }
                     }
                 }
-            }
+            } else {
+                OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.FolderOpen,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Text(
+                            text = uiState.backupFolderLabel ?: "Linked phone folder",
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            onClick = onChooseBackupFolder,
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        ) {
+                            Text(text = "Change")
+                        }
+                    }
+                }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                CompactFileActionButton(
-                    text = if (uiState.isBackingUp) "Saving…" else "Back Up Now",
-                    icon = Icons.Outlined.Backup,
-                    onClick = onCreateBackupNow,
-                    modifier = Modifier.weight(1f),
-                )
-                CompactFileActionButton(
-                    text = "Restore File",
-                    icon = Icons.Outlined.Restore,
-                    onClick = onImportFile,
-                    modifier = Modifier.weight(1f),
-                )
+                val backups = uiState.filteredBackupEntries
+                if (!uiState.isLoading && backups.isEmpty()) {
+                    EmptyStateCard(
+                        icon = Icons.Outlined.History,
+                        title = if (uiState.searchQuery.isNotBlank()) "No Matching Backups" else "No Backups Yet",
+                        message = if (uiState.searchQuery.isNotBlank()) {
+                            "No backup archives match \"${uiState.searchQuery}\"."
+                        } else {
+                            "Tap Back Up Now to save your n8n workflows, credentials, database, and workflow files into this phone folder."
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    OutlinedCard(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                    ) {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(vertical = 4.dp),
+                        ) {
+                            items(items = backups, key = { it.id }) { backup ->
+                                BackupEntryRow(
+                                    entry = backup,
+                                    onRestore = { onInspectBackupEntry(backup) },
+                                    onDelete = { onDeleteBackupEntry(backup) },
+                                )
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    CompactFileActionButton(
+                        text = if (uiState.isBackingUp) "Saving…" else "Back Up Now",
+                        icon = Icons.Outlined.Backup,
+                        onClick = onCreateBackupNow,
+                        modifier = Modifier.weight(1f),
+                    )
+                    CompactFileActionButton(
+                        text = "Restore File",
+                        icon = Icons.Outlined.Restore,
+                        onClick = onImportFile,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         } else {
             // Directory entries
@@ -1095,7 +1203,6 @@ fun FilesContent(
 private fun BackupEntryRow(
     entry: BackupEntry,
     onRestore: () -> Unit,
-    onExport: () -> Unit,
     onDelete: () -> Unit,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
@@ -1105,7 +1212,6 @@ private fun BackupEntryRow(
     }
     val subtitle = buildList {
         add(typeLabel)
-        if (entry.location == BackupLocation.PHONE_FOLDER) add("Phone folder")
         if (entry.sizeBytes > 0L) add(RootfsFileManager.formatFileSize(entry.sizeBytes))
         if (entry.lastModifiedMs > 0L) add(dateFormat.format(Date(entry.lastModifiedMs)))
     }.joinToString(" • ")
@@ -1122,11 +1228,7 @@ private fun BackupEntryRow(
         Icon(
             imageVector = Icons.Outlined.History,
             contentDescription = typeLabel,
-            tint = if (entry.location == BackupLocation.PHONE_FOLDER) {
-                MaterialTheme.colorScheme.tertiary
-            } else {
-                MaterialTheme.colorScheme.primary
-            },
+            tint = MaterialTheme.colorScheme.primary,
         )
         Column(
             modifier = Modifier.weight(1f),
@@ -1165,15 +1267,6 @@ private fun BackupEntryRow(
                         onRestore()
                     },
                 )
-                if (entry.location == BackupLocation.INTERNAL && entry.alpinePath != null) {
-                    DropdownMenuItem(
-                        text = { Text(text = "Export to Phone") },
-                        onClick = {
-                            menuExpanded = false
-                            onExport()
-                        },
-                    )
-                }
                 DropdownMenuItem(
                     text = { Text(text = "Delete", color = MaterialTheme.colorScheme.error) },
                     onClick = {
@@ -1374,6 +1467,86 @@ private fun FilesPreview() {
                     RootfsEntry("tech_news_log.csv", "/root/.n8n-files/tech_news_log.csv", isDirectory = false, isSymlink = false, symlinkTarget = null, sizeBytes = 172_044L, lastModifiedMs = 1_700_000_000_000L),
                     RootfsEntry("config.json", "/root/.n8n-files/config.json", isDirectory = false, isSymlink = false, symlinkTarget = null, sizeBytes = 1_024L, lastModifiedMs = 1_700_000_000_000L),
                     RootfsEntry("backup.sh", "/root/.n8n-files/backup.sh", isDirectory = false, isSymlink = false, symlinkTarget = null, sizeBytes = 2_048L, lastModifiedMs = 1_700_000_000_000L),
+                ),
+            ),
+            onNavigateTo = {},
+            onNavigateUp = {},
+            onRefresh = {},
+            onToggleShowHidden = {},
+            onOpenInShell = {},
+            onEntryClick = {},
+            onEditEntry = {},
+            onRenameEntry = {},
+            onDeleteEntry = {},
+            onExportEntry = {},
+            onCopyPath = {},
+            onNewFolder = {},
+            onNewFile = {},
+            onImportFile = {},
+            onDismissError = {},
+        )
+    }
+}
+
+@Preview(showBackground = true, widthDp = 360)
+@Composable
+private fun FilesBackupsUnlinkedPreview() {
+    PocketDroidTheme(dynamicColor = false) {
+        FilesContent(
+            uiState = FilesUiState(
+                isLoading = false,
+                developerMode = false,
+                isRootfsReady = true,
+                currentPath = EverydayPresentation.BACKUPS_VIRTUAL_PATH,
+                isBackupFolderLinked = false,
+                backupFolderPermissionRevoked = false,
+            ),
+            onNavigateTo = {},
+            onNavigateUp = {},
+            onRefresh = {},
+            onToggleShowHidden = {},
+            onOpenInShell = {},
+            onEntryClick = {},
+            onEditEntry = {},
+            onRenameEntry = {},
+            onDeleteEntry = {},
+            onExportEntry = {},
+            onCopyPath = {},
+            onNewFolder = {},
+            onNewFile = {},
+            onImportFile = {},
+            onDismissError = {},
+        )
+    }
+}
+
+@Preview(showBackground = true, widthDp = 360)
+@Composable
+private fun FilesBackupsLinkedPreview() {
+    PocketDroidTheme(dynamicColor = false) {
+        FilesContent(
+            uiState = FilesUiState(
+                isLoading = false,
+                developerMode = false,
+                isRootfsReady = true,
+                currentPath = EverydayPresentation.BACKUPS_VIRTUAL_PATH,
+                isBackupFolderLinked = true,
+                backupFolderLabel = "Documents/PocketDroidBackups",
+                backupEntries = listOf(
+                    BackupEntry(
+                        id = "1",
+                        documentUri = "content://example/1",
+                        fileName = "n8n-backup-20261225-190000.tar.gz",
+                        sizeBytes = 420_000L,
+                        lastModifiedMs = 1_700_000_000_000L,
+                    ),
+                    BackupEntry(
+                        id = "2",
+                        documentUri = "content://example/2",
+                        fileName = "pocketdroid-backup-20261220-090000.tar.gz",
+                        sizeBytes = 385_000L,
+                        lastModifiedMs = 1_699_500_000_000L,
+                    ),
                 ),
             ),
             onNavigateTo = {},

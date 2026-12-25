@@ -1,6 +1,7 @@
 package com.example.pocketdroid.ui.viewmodel
 
 import android.net.Uri
+import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.pocketdroid.ModuleStatus
@@ -33,6 +34,8 @@ data class SettingsUiState(
     val backupSchedule: BackupSchedule = BackupSchedule.OFF,
     val backupFolderUri: String? = null,
     val backupFolderLabel: String? = null,
+    val isBackupFolderLinked: Boolean = false,
+    val backupFolderPermissionRevoked: Boolean = false,
     val lastAutoBackupAtMs: Long = 0L,
     val restartN8nNeeded: Boolean = false,
     val batteryOptExempt: Boolean = false,
@@ -44,9 +47,17 @@ data class SettingsUiState(
     val pendingImport: BackupPreview? = null,
     val backupError: String? = null,
     val userMessage: String? = null,
+    val requestBackupFolderEvent: Boolean = false,
     val requestBatterySettingsEvent: Boolean = false,
     val copyTextEvent: String? = null,
 )
+
+private enum class PendingFolderAction {
+    NONE,
+    BACKUP_NOW,
+    SET_SCHEDULE_DAILY,
+    SET_SCHEDULE_WEEKLY,
+}
 
 class SettingsViewModel(
     private val settingsRepository: SettingsRepository,
@@ -58,9 +69,14 @@ class SettingsViewModel(
     private val _uiState = MutableStateFlow(SettingsUiState())
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
 
+    @Volatile
+    private var pendingFolderAction: PendingFolderAction = PendingFolderAction.NONE
+
     init {
         viewModelScope.launch {
             settingsRepository.settings.collect { settings ->
+                val hasPerm = settingsRepository.hasBackupFolderPermission(settings.backupFolderUri)
+                val revoked = !settings.backupFolderUri.isNullOrBlank() && !hasPerm
                 _uiState.update { current ->
                     val shouldSyncDraft = current.isLoading || current.webhookBaseUrlDraft == current.webhookBaseUrl
                     current.copy(
@@ -75,6 +91,8 @@ class SettingsViewModel(
                         backupSchedule = settings.backupSchedule,
                         backupFolderUri = settings.backupFolderUri,
                         backupFolderLabel = settings.backupFolderLabel,
+                        isBackupFolderLinked = !settings.backupFolderUri.isNullOrBlank() && hasPerm,
+                        backupFolderPermissionRevoked = revoked,
                         lastAutoBackupAtMs = settings.lastAutoBackupAtMs,
                     )
                 }
@@ -131,22 +149,66 @@ class SettingsViewModel(
     }
 
     fun onBackupScheduleChanged(schedule: BackupSchedule) {
+        if (schedule != BackupSchedule.OFF && !_uiState.value.isBackupFolderLinked) {
+            pendingFolderAction = if (schedule == BackupSchedule.DAILY) {
+                PendingFolderAction.SET_SCHEDULE_DAILY
+            } else {
+                PendingFolderAction.SET_SCHEDULE_WEEKLY
+            }
+            _uiState.update {
+                it.copy(
+                    requestBackupFolderEvent = true,
+                    userMessage = "Choose a phone backup folder first for ${schedule.label.lowercase()} backups",
+                )
+            }
+            return
+        }
         viewModelScope.launch {
             settingsRepository.setBackupSchedule(schedule)
-            val msg = when {
-                schedule == BackupSchedule.OFF -> "Automatic backups turned off"
-                _uiState.value.backupFolderUri.isNullOrBlank() -> "Automatic ${schedule.label.lowercase()} backups will save to Files › Backups (keeps last 3)"
-                else -> "Automatic backups set to ${schedule.label} (keeps last 3)"
+            val msg = if (schedule == BackupSchedule.OFF) {
+                "Automatic backups turned off"
+            } else {
+                "Automatic backups set to ${schedule.label} (keeps last 3)"
             }
             _uiState.update { it.copy(userMessage = msg) }
         }
     }
 
+    fun onRequestChooseBackupFolder() {
+        pendingFolderAction = PendingFolderAction.NONE
+        _uiState.update { it.copy(requestBackupFolderEvent = true) }
+    }
+
+    fun onBackupFolderRequestConsumed() {
+        _uiState.update { it.copy(requestBackupFolderEvent = false) }
+    }
+
     fun onBackupFolderSelected(uri: Uri, displayLabel: String) {
+        val action = pendingFolderAction
+        pendingFolderAction = PendingFolderAction.NONE
         viewModelScope.launch {
             settingsRepository.setBackupFolder(uri.toString(), displayLabel)
-            _uiState.update {
-                it.copy(userMessage = "Auto-backup folder set to $displayLabel")
+            when (action) {
+                PendingFolderAction.BACKUP_NOW -> {
+                    saveBackupToPhoneFolder(uri, displayLabel)
+                }
+                PendingFolderAction.SET_SCHEDULE_DAILY -> {
+                    settingsRepository.setBackupSchedule(BackupSchedule.DAILY)
+                    _uiState.update {
+                        it.copy(userMessage = "Automatic Daily backups saved to $displayLabel (keeps last 3)")
+                    }
+                }
+                PendingFolderAction.SET_SCHEDULE_WEEKLY -> {
+                    settingsRepository.setBackupSchedule(BackupSchedule.WEEKLY)
+                    _uiState.update {
+                        it.copy(userMessage = "Automatic Weekly backups saved to $displayLabel (keeps last 3)")
+                    }
+                }
+                PendingFolderAction.NONE -> {
+                    _uiState.update {
+                        it.copy(userMessage = "Backup folder linked: $displayLabel")
+                    }
+                }
             }
         }
     }
@@ -226,29 +288,43 @@ class SettingsViewModel(
         }
     }
 
-    fun onCreateLocalBackup() {
+    fun onBackUpN8nDataClicked() {
         if (_uiState.value.isBackingUp || _uiState.value.isImporting) return
+        val folderUri = _uiState.value.backupFolderUri
+        if (folderUri.isNullOrBlank() || !_uiState.value.isBackupFolderLinked) {
+            pendingFolderAction = PendingFolderAction.BACKUP_NOW
+            _uiState.update { it.copy(requestBackupFolderEvent = true) }
+            return
+        }
+        val label = _uiState.value.backupFolderLabel ?: "phone folder"
         viewModelScope.launch {
-            _uiState.update { it.copy(isBackingUp = true, backupError = null) }
-            val result = runtimeRepository.createLocalAppDataBackup()
-            _uiState.update { state ->
-                result.fold(
-                    onSuccess = { summary ->
-                        val sizeKb = (summary.archiveSizeBytes / 1024L).coerceAtLeast(1L)
-                        state.copy(
-                            isBackingUp = false,
-                            lastBackupPath = "${summary.destinationLabel} ($sizeKb KB)",
-                            userMessage = "n8n backup saved to Files › Backups",
-                        )
-                    },
-                    onFailure = { err ->
-                        state.copy(
-                            isBackingUp = false,
-                            backupError = err.message ?: "Backup failed",
-                        )
-                    },
-                )
-            }
+            saveBackupToPhoneFolder(folderUri.toUri(), label)
+        }
+    }
+
+    private suspend fun saveBackupToPhoneFolder(folderUri: Uri, folderLabel: String) {
+        _uiState.update { it.copy(isBackingUp = true, backupError = null) }
+        val result = runtimeRepository.exportAppDataBackupToTree(
+            treeUri = folderUri,
+            pruneMaxKeep = null,
+        )
+        _uiState.update { state ->
+            result.fold(
+                onSuccess = { summary ->
+                    val sizeKb = (summary.archiveSizeBytes / 1024L).coerceAtLeast(1L)
+                    state.copy(
+                        isBackingUp = false,
+                        lastBackupPath = "$folderLabel/${summary.fileName} ($sizeKb KB)",
+                        userMessage = "Saved backup to $folderLabel",
+                    )
+                },
+                onFailure = { err ->
+                    state.copy(
+                        isBackingUp = false,
+                        backupError = err.message ?: "Backup failed",
+                    )
+                },
+            )
         }
     }
 

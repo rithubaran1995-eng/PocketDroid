@@ -17,7 +17,7 @@ data class AppBackupSpec(
     val displayName: String,
     val includePaths: List<String>,
     val excludeSubpaths: List<String> = emptyList(),
-    val internalBackupDir: String,
+    val backupFilePrefix: String,
 )
 
 interface Module {

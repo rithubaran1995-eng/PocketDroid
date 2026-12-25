@@ -104,8 +104,18 @@ class EverydayUiTest {
         val appData = EverydayPresentation.buildBreadcrumbs("/root/.n8n", developerMode = false)
         assertEquals(listOf("This Server", "App Data"), appData.map { it.label })
 
-        val backups = EverydayPresentation.buildBreadcrumbs("/root/backups", developerMode = false)
-        assertEquals(listOf("This Server", "Backups"), backups.map { it.label })
+        val backups = EverydayPresentation.buildBreadcrumbs(
+            EverydayPresentation.BACKUPS_VIRTUAL_PATH,
+            developerMode = false,
+        )
+        assertEquals(listOf("Phone Storage", "Backups"), backups.map { it.label })
+        assertEquals("@backups", EverydayPresentation.BACKUPS_VIRTUAL_PATH)
+
+        val backupsDev = EverydayPresentation.buildBreadcrumbs(
+            EverydayPresentation.BACKUPS_VIRTUAL_PATH,
+            developerMode = true,
+        )
+        assertEquals(listOf("Phone Storage", "Backups"), backupsDev.map { it.label })
 
         val myFolder = EverydayPresentation.buildBreadcrumbs("/root", developerMode = false)
         assertEquals(listOf("This Server", "My Folder"), myFolder.map { it.label })

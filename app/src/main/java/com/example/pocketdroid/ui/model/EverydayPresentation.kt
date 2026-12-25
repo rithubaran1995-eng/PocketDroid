@@ -42,12 +42,12 @@ object EverydayPresentation {
     const val WORKFLOW_FILES_PATH = "/root/.n8n-files"
     const val APP_DATA_PATH = "/root/.n8n"
     const val MY_FOLDER_PATH = "/root"
-    const val BACKUPS_PATH = BackupBundle.BACKUPS_ALPINE_PATH
+    const val BACKUPS_VIRTUAL_PATH = "@backups"
 
     val ALL_QUICK_ACCESS: List<QuickAccessItem> = listOf(
         QuickAccessItem(label = "Workflow Files", alpinePath = WORKFLOW_FILES_PATH, isSystem = false),
         QuickAccessItem(label = "App Data", alpinePath = APP_DATA_PATH, isSystem = false),
-        QuickAccessItem(label = "Backups", alpinePath = BACKUPS_PATH, isSystem = false),
+        QuickAccessItem(label = "Backups", alpinePath = BACKUPS_VIRTUAL_PATH, isSystem = false),
         QuickAccessItem(label = "My Folder", alpinePath = MY_FOLDER_PATH, isSystem = false),
         QuickAccessItem(label = "System Config", alpinePath = "/etc", isSystem = true),
         QuickAccessItem(label = "Temporary", alpinePath = "/tmp", isSystem = true),
@@ -143,6 +143,12 @@ object EverydayPresentation {
         alpinePath: String,
         developerMode: Boolean,
     ): List<BreadcrumbSegment> {
+        if (alpinePath == BACKUPS_VIRTUAL_PATH) {
+            return listOf(
+                BreadcrumbSegment("Phone Storage", BACKUPS_VIRTUAL_PATH),
+                BreadcrumbSegment("Backups", BACKUPS_VIRTUAL_PATH),
+            )
+        }
         val normalized = normalizePath(alpinePath)
         if (developerMode) {
             if (normalized == "/") return listOf(BreadcrumbSegment("/", "/"))
@@ -173,15 +179,6 @@ object EverydayPresentation {
                 )
                 val tail = normalized.removePrefix(APP_DATA_PATH).removePrefix("/")
                 appendSubSegments(list, APP_DATA_PATH, tail)
-                list
-            }
-            normalized == BACKUPS_PATH || normalized.startsWith("$BACKUPS_PATH/") -> {
-                val list = mutableListOf(
-                    rootCrumb,
-                    BreadcrumbSegment("Backups", BACKUPS_PATH),
-                )
-                val tail = normalized.removePrefix(BACKUPS_PATH).removePrefix("/")
-                appendSubSegments(list, BACKUPS_PATH, tail)
                 list
             }
             normalized == MY_FOLDER_PATH -> listOf(

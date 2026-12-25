@@ -220,7 +220,7 @@ class BackupBundleTest {
         assertEquals("n8n", spec.moduleId)
         assertEquals(listOf("/root/.n8n", "/root/.n8n-files"), spec.includePaths)
         assertEquals(listOf("/root/.n8n/.cache"), spec.excludeSubpaths)
-        assertEquals("/root/backups/n8n", spec.internalBackupDir)
+        assertEquals("n8n-backup-", spec.backupFilePrefix)
     }
 
     @Test

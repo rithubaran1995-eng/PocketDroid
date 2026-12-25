@@ -93,7 +93,7 @@ class N8nModule : Module {
         displayName = "n8n",
         includePaths = listOf("/root/.n8n", "/root/.n8n-files"),
         excludeSubpaths = listOf("/root/.n8n/.cache"),
-        internalBackupDir = "/root/backups/n8n",
+        backupFilePrefix = "n8n-backup-",
     )
 
     @Volatile
