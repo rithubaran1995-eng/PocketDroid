@@ -20,6 +20,7 @@ import com.example.pocketdroid.data.SystemMonitor
 import com.example.pocketdroid.runtime.AlpineInstaller
 import com.example.pocketdroid.runtime.BundleFallbackException
 import com.example.pocketdroid.runtime.BundleInstallState
+import com.example.pocketdroid.runtime.ChunkedDownloader
 import com.example.pocketdroid.runtime.InsufficientStorageException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -166,10 +167,22 @@ class DashboardViewModel(
                             is BundleInstallState.Downloading -> {
                                 val dlMb = bundleState.downloadedBytes / (1024L * 1024L)
                                 val totalMb = (bundleState.totalBytes / (1024L * 1024L)).coerceAtLeast(1L)
-                                val label = if (bundleState.progressPercent in 0..100) {
-                                    "Step 1 of 2: Downloading server bundle ($dlMb MB / $totalMb MB • ${bundleState.progressPercent}%)"
-                                } else {
-                                    "Step 1 of 2: Downloading server bundle ($dlMb MB)"
+                                val speedText = ChunkedDownloader.formatSpeed(bundleState.bytesPerSecond)
+                                val etaText = ChunkedDownloader.formatEta(bundleState.etaSeconds)
+                                val extras = listOfNotNull(
+                                    speedText.takeIf { it.isNotEmpty() },
+                                    etaText.takeIf { it.isNotEmpty() },
+                                ).joinToString(" • ")
+                                val label = buildString {
+                                    append("Step 1 of 2: Downloading (")
+                                    append("$dlMb MB / $totalMb MB")
+                                    if (bundleState.progressPercent in 0..100) {
+                                        append(" • ${bundleState.progressPercent}%")
+                                    }
+                                    if (extras.isNotEmpty()) {
+                                        append(" • $extras")
+                                    }
+                                    append(")")
                                 }
                                 GuidedSetupState.PreparingSystem(
                                     stepLabel = label,

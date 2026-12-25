@@ -41,6 +41,8 @@ sealed interface BundleInstallState {
         val progressPercent: Int,
         val downloadedBytes: Long,
         val totalBytes: Long,
+        val bytesPerSecond: Double = 0.0,
+        val etaSeconds: Long? = null,
     ) : BundleInstallState
     data object Verifying : BundleInstallState
     data class Extracting(val entriesExtracted: Int) : BundleInstallState
@@ -105,6 +107,8 @@ class RuntimeBundleInstaller(
         val stagingDir = File(parentDir, STAGING_DIR_NAME)
         val backupDir = File(parentDir, BACKUP_DIR_NAME)
         var archiveFile: File? = null
+        var chunkDir: File? = null
+        var clearChunksOnFinally = false
 
         try {
             paths.ensureBaseDirs()
@@ -166,23 +170,32 @@ class RuntimeBundleInstaller(
             }
 
             val targetArchive = File(paths.downloadsDir, manifest.archiveName)
+            val targetChunkDir = File(paths.downloadsDir, ".chunks-${manifest.sha256.take(12)}")
             archiveFile = targetArchive
+            chunkDir = targetChunkDir
             LogStore.append(
                 TAG,
-                "Downloading runtime bundle ${manifest.archiveName} (${manifest.archiveSizeBytes / (1024L * 1024L)} MB)",
+                "Downloading runtime bundle ${manifest.archiveName} (${manifest.archiveSizeBytes / (1024L * 1024L)} MB, ${ChunkedDownloader.DEFAULT_PARALLELISM} parallel streams)",
                 LogStore.Level.INFO,
             )
-            downloadWithRedirects(
+            ChunkedDownloader().download(
                 urlString = archiveUrl,
                 outputFile = targetArchive,
+                chunkDir = targetChunkDir,
                 fallbackTotalBytes = manifest.archiveSizeBytes,
-            ) { downloaded, total ->
-                val percent = if (total > 0L) {
-                    ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
+            ) { progress ->
+                val percent = if (progress.totalBytes > 0L) {
+                    ((progress.downloadedBytes * 100L) / progress.totalBytes).toInt().coerceIn(0, 100)
                 } else {
                     -1
                 }
-                _state.value = BundleInstallState.Downloading(percent, downloaded, total)
+                _state.value = BundleInstallState.Downloading(
+                    progressPercent = percent,
+                    downloadedBytes = progress.downloadedBytes,
+                    totalBytes = progress.totalBytes,
+                    bytesPerSecond = progress.bytesPerSecond,
+                    etaSeconds = progress.etaSeconds,
+                )
             }
 
             _state.value = BundleInstallState.Verifying
@@ -190,6 +203,7 @@ class RuntimeBundleInstaller(
             val actualSha256 = computeSha256(targetArchive)
             if (!actualSha256.equals(manifest.sha256, ignoreCase = true)) {
                 targetArchive.delete()
+                clearChunksOnFinally = true
                 LogStore.append(
                     TAG,
                     "Runtime bundle SHA-256 mismatch (expected ${manifest.sha256}, got $actualSha256); discarding archive",
@@ -199,6 +213,7 @@ class RuntimeBundleInstaller(
                     "SHA-256 verification failed for ${manifest.archiveName}"
                 )
             }
+            clearChunksOnFinally = true
 
             if (stagingDir.exists()) {
                 stagingDir.deleteRecursively()
@@ -269,6 +284,13 @@ class RuntimeBundleInstaller(
                     file.delete()
                 }
             }
+            if (clearChunksOnFinally) {
+                chunkDir?.let { dir ->
+                    if (dir.exists()) {
+                        dir.deleteRecursively()
+                    }
+                }
+            }
             if (stagingDir.exists()) {
                 stagingDir.deleteRecursively()
             }
@@ -319,45 +341,6 @@ class RuntimeBundleInstaller(
             throw e
         } catch (e: Exception) {
             throw BundleFallbackException("Failed to read $urlString: ${e.message}", e)
-        } finally {
-            connection.disconnect()
-        }
-    }
-
-    private fun downloadWithRedirects(
-        urlString: String,
-        outputFile: File,
-        fallbackTotalBytes: Long,
-        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit,
-    ) {
-        outputFile.parentFile?.mkdirs()
-        val connection = openGetFollowingRedirects(urlString)
-        try {
-            val headerLength = connection.contentLengthLong
-            val totalBytes = if (headerLength > 0L) headerLength else fallbackTotalBytes
-            var downloadedBytes = 0L
-            var lastReportedBytes = 0L
-            val buffer = ByteArray(DOWNLOAD_BUFFER_SIZE)
-
-            connection.inputStream.use { input ->
-                FileOutputStream(outputFile).use { output ->
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read == -1) break
-                        output.write(buffer, 0, read)
-                        downloadedBytes += read
-                        if (downloadedBytes - lastReportedBytes >= PROGRESS_STEP_BYTES) {
-                            lastReportedBytes = downloadedBytes
-                            onProgress(downloadedBytes, totalBytes)
-                        }
-                    }
-                }
-            }
-            onProgress(downloadedBytes, totalBytes)
-        } catch (e: BundleFallbackException) {
-            throw e
-        } catch (e: Exception) {
-            throw BundleFallbackException("Download interrupted: ${e.message}", e)
         } finally {
             connection.disconnect()
         }
@@ -452,8 +435,7 @@ class RuntimeBundleInstaller(
         private const val CONNECT_TIMEOUT_MS = 30_000
         private const val READ_TIMEOUT_MS = 120_000
         private const val MAX_REDIRECTS = 5
-        private const val DOWNLOAD_BUFFER_SIZE = 32 * 1024
-        private const val PROGRESS_STEP_BYTES = 128 * 1024L
+        private const val DOWNLOAD_BUFFER_SIZE = 128 * 1024
         private const val EXTRACT_PROGRESS_INTERVAL = 250
 
         private val SHA256_REGEX = Regex("^[0-9a-fA-F]{64}$")
@@ -501,9 +483,13 @@ class RuntimeBundleInstaller(
                 statusCode == 307 || statusCode == 308
         }
 
-        internal fun resolveRedirectUrl(currentUrl: String, location: String): String {
+        internal fun resolveRedirectUrl(
+            currentUrl: String,
+            location: String,
+            requireHttps: Boolean = true,
+        ): String {
             val resolved = URL(URL(currentUrl), location.trim())
-            if (!resolved.protocol.equals("https", ignoreCase = true)) {
+            if (requireHttps && !resolved.protocol.equals("https", ignoreCase = true)) {
                 throw IOException("Refusing non-HTTPS redirect target: $resolved")
             }
             return resolved.toString()

@@ -18,6 +18,11 @@ on:
         required: true
         default: "2.50.16"
         type: string
+      include_v8_cache:
+        description: "Include pre-warmed Node 24 V8 compile cache (~54 MB uncompressed; Node regenerates it on first boot if false)"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -52,6 +57,7 @@ jobs:
         env:
           ALPINE_VERSION: ${{ inputs.alpine_version }}
           N8N_VERSION: ${{ inputs.n8n_version }}
+          INCLUDE_V8_CACHE: ${{ inputs.include_v8_cache }}
         run: |
           set -euo pipefail
           # Import the verified Alpine minirootfs cleanly (equivalent to FROM scratch).
@@ -60,6 +66,7 @@ jobs:
           cat > Dockerfile.runtime <<'EOF'
           FROM pocketdroid-alpine-base:local
           ARG N8N_VERSION
+          ARG INCLUDE_V8_CACHE=false
           ENV HOME=/root \
               PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
               NODE_COMPILE_CACHE=/root/.n8n/.cache/v8-compile-cache
@@ -67,9 +74,49 @@ jobs:
               && npm install -g "n8n@${N8N_VERSION}" --no-audit --no-fund \
               && npm cache clean --force \
               && mkdir -p /root/.n8n /root/.n8n-files /root/.n8n/.cache/v8-compile-cache \
+              && echo "=== BEFORE PRUNING ===" \
+              && du -sh /usr/local/lib/node_modules/n8n \
+              && du -sh /usr/local/lib/node_modules/n8n/node_modules/* 2>/dev/null | sort -hr | head -n 10 || true \
+              && echo "=== PRUNING NON-RUNTIME FILES (keeping LICENSE/NOTICE) ===" \
+              && find /usr/local/lib/node_modules -type f \( \
+                   -name '*.map' -o \
+                   -name '*.d.ts' -o \
+                   -name '*.d.mts' -o \
+                   -name '*.d.cts' \
+                 \) -delete \
+              && find /usr/local/lib/node_modules -type f -iname '*.md' \
+                   ! -iname '*license*' ! -iname '*notice*' ! -iname '*copying*' -delete \
+              && find /usr/local/lib/node_modules -type d \( \
+                   -name 'test' -o -name 'tests' -o -name '__tests__' -o \
+                   -name 'example' -o -name 'examples' -o -name 'coverage' \
+                 \) -prune -exec rm -rf {} + \
+              && find /usr/local/lib/node_modules -type d \( \
+                   -name 'darwin-arm64' -o -name 'darwin-x64' -o \
+                   -name 'win32-x64' -o -name 'win32-ia32' -o -name 'win32-arm64' -o \
+                   -name 'linux-x64' -o -name 'linux-x64-gnu' -o -name 'linux-x64-musl' -o \
+                   -name 'linux-ia32' -o -name 'freebsd-x64' -o -name 'android-arm64' -o -name 'android-arm' -o \
+                   -name 'linux-arm64-gnu' -o -name 'linux-arm-gnueabihf' -o -name 'linux-arm-musleabihf' \
+                 \) -prune -exec rm -rf {} + \
+              && find /usr/local/lib/node_modules -type f \( \
+                   -name '*-darwin-*.node' -o -name '*-win32-*.node' -o \
+                   -name '*-linux-x64*.node' -o -name '*-linux-ia32*.node' -o \
+                   -name '*-freebsd-*.node' -o -name '*-android-*.node' -o \
+                   -name '*-linux-arm64-gnu.node' -o -name '*-linux-arm-*.node' \
+                 \) -delete \
+              && echo "=== AFTER PRUNING ===" \
+              && du -sh /usr/local/lib/node_modules/n8n \
+              && du -sh /usr/local/lib/node_modules/n8n/node_modules/* 2>/dev/null | sort -hr | head -n 10 || true \
+              && if [ "${INCLUDE_V8_CACHE}" = "true" ]; then \
+                   NODE_COMPILE_CACHE=/root/.n8n/.cache/v8-compile-cache n8n --version; \
+                   du -sh /root/.n8n/.cache/v8-compile-cache || true; \
+                 else \
+                   echo "Skipping pre-warmed V8 compile cache (will build on first boot)"; \
+                   rm -rf /root/.n8n/.cache/v8-compile-cache/*; \
+                 fi \
+              && echo "=== POST-PRUNE SMOKE CHECK ===" \
               && node -v \
               && npm -v \
-              && NODE_COMPILE_CACHE=/root/.n8n/.cache/v8-compile-cache n8n --version \
+              && n8n --version \
               && cat /etc/alpine-release \
               && rm -rf /root/.npm /tmp/* /var/cache/apk/* /usr/share/man /usr/share/doc /root/.n8n/.n8n \
               && test ! -e /root/.n8n/.n8n/config \
@@ -78,6 +125,7 @@ jobs:
 
           docker build --platform linux/arm64 \
             --build-arg "N8N_VERSION=${N8N_VERSION}" \
+            --build-arg "INCLUDE_V8_CACHE=${INCLUDE_V8_CACHE}" \
             -f Dockerfile.runtime \
             -t pocketdroid-runtime:local \
             .
