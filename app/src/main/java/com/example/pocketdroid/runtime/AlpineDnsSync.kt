@@ -14,13 +14,14 @@ object AlpineDnsSync {
     const val MAX_NAMESERVERS = 3
     const val MAX_DEVICE_DNS = 2
     const val RESOLV_OPTIONS_LINE = "options timeout:2 attempts:2"
+    const val DEFAULT_HOSTS_CONTENT = "127.0.0.1 localhost\n::1 localhost\n"
     val FALLBACK_DNS_SERVERS: List<String> = listOf("8.8.8.8", "1.1.1.1")
 
     private val lock = Any()
 
     /**
-     * Updates `<rootfsDir>/etc/resolv.conf` atomically when content changes.
-     * Returns `true` if the file was updated, `false` if rootfs is missing or already in sync.
+     * Updates `<rootfsDir>/etc/resolv.conf` and `<rootfsDir>/etc/hosts` atomically
+     * only when content changes. Returns `true` if either file was updated.
      */
     fun sync(
         context: Context,
@@ -29,7 +30,46 @@ object AlpineDnsSync {
         if (!rootfsDir.isDirectory) return false
         val deviceDns = readActiveIpv4Dns(context)
         val content = buildResolvConf(deviceDns)
-        return writeIfChanged(File(rootfsDir, "etc/resolv.conf"), content)
+        val resolvChanged = writeIfChanged(File(rootfsDir, "etc/resolv.conf"), content)
+        val hostsChanged = syncHosts(rootfsDir)
+        return resolvChanged || hostsChanged
+    }
+
+    internal fun syncHosts(rootfsDir: File): Boolean {
+        val hostsFile = File(rootfsDir, "etc/hosts")
+        val existing = runCatching {
+            if (hostsFile.isFile) hostsFile.readText(Charsets.UTF_8) else null
+        }.getOrNull()
+        val desired = ensureLocalhostEntries(existing)
+        return writeIfChanged(hostsFile, desired)
+    }
+
+    /**
+     * Ensures `127.0.0.1 localhost` and `::1 localhost` exist while preserving any
+     * extra custom entries already written to `/etc/hosts`.
+     */
+    internal fun ensureLocalhostEntries(existingContent: String?): String {
+        if (existingContent.isNullOrBlank()) return DEFAULT_HOSTS_CONTENT
+        val lines = existingContent.lines()
+        val hasIpv4 = lines.any { line ->
+            val trimmed = line.trim()
+            !trimmed.startsWith("#") &&
+                trimmed.startsWith("127.0.0.1") &&
+                trimmed.split(Regex("\\s+")).drop(1).contains("localhost")
+        }
+        val hasIpv6 = lines.any { line ->
+            val trimmed = line.trim()
+            !trimmed.startsWith("#") &&
+                trimmed.startsWith("::1") &&
+                trimmed.split(Regex("\\s+")).drop(1).contains("localhost")
+        }
+        if (hasIpv4 && hasIpv6) return existingContent
+        return buildString {
+            append(existingContent.trimEnd('\n'))
+            append('\n')
+            if (!hasIpv4) append("127.0.0.1 localhost\n")
+            if (!hasIpv6) append("::1 localhost\n")
+        }
     }
 
     internal fun readActiveIpv4Dns(context: Context): List<String> {

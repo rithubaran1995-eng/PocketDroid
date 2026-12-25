@@ -48,7 +48,7 @@ class CloudflareTunnelModuleTest {
 
         val quickCmd = CloudflareTunnelModule.buildStartCommand(targetPort = 5678, useTokenFile = false)
         assertEquals(
-            "exec /usr/local/bin/cloudflared tunnel --no-autoupdate --url http://127.0.0.1:5678",
+            "exec /usr/local/bin/cloudflared tunnel --no-autoupdate --protocol http2 --url http://127.0.0.1:5678",
             quickCmd,
         )
 
@@ -56,6 +56,7 @@ class CloudflareTunnelModuleTest {
         assertTrue(clampedQuick.endsWith("http://127.0.0.1:65535"))
 
         val namedCmd = CloudflareTunnelModule.buildStartCommand(targetPort = 5678, useTokenFile = true)
+        assertTrue(namedCmd.contains("--protocol http2"))
         assertTrue(namedCmd.contains("chmod 600 /root/.cloudflared/token"))
         assertTrue(namedCmd.contains("--token-file /root/.cloudflared/token"))
         assertFalse(namedCmd.contains("--token "))

@@ -512,6 +512,20 @@ class RootfsFileManager(
                 normalized.startsWith("/root/.n8n/database.sqlite.")
         }
 
+        /**
+         * Paths that require typing `delete` in the File Explorer confirmation dialog even
+         * when n8n is stopped.
+         */
+        fun isCriticalDeletePath(rawPath: String): Boolean {
+            val normalized = rawPath.trim().replace('\\', '/').replace(MULTI_SLASH_REGEX, "/").let {
+                val withSlash = if (it.startsWith('/')) it else "/$it"
+                if (withSlash.length > 1) withSlash.trimEnd('/') else "/"
+            }
+            return normalized == "/root" ||
+                normalized == "/root/.n8n-files" ||
+                isProtectedLiveN8nPath(normalized)
+        }
+
         val QUICK_JUMP_PATHS: List<String> = listOf(
             "/root",
             "/root/.n8n",

@@ -86,6 +86,7 @@ class SupervisorService : Service() {
         super.onCreate()
         preferences = AppPreferences(this)
         ModuleRegistry.init(this)
+        com.example.pocketdroid.runtime.ProcessManager.configurePidDir(java.io.File(filesDir, "pids"))
         createNotificationChannels()
 
         val powerManager = getSystemService(POWER_SERVICE) as PowerManager
@@ -120,6 +121,14 @@ class SupervisorService : Service() {
             _isRunning.value = true
             acquireLocks()
             watchdogHandler?.post {
+                // Reap any orphaned PID trees FIRST, then clean idle proot-shm strictly before starting modules.
+                val reaped = com.example.pocketdroid.runtime.ProcessManager.reapOrphanedPids()
+                if (reaped.isNotEmpty()) {
+                    logWarn("Reaped orphaned PID tree(s) on startup: ${reaped.joinToString(", ")}")
+                }
+                val hasRunning = com.example.pocketdroid.runtime.ProcessManager.hasRunningProcesses()
+                com.example.pocketdroid.runtime.RuntimePaths(this).clearProotShmIfIdle(hasRunning)
+
                 val action = intent?.action
                 if (action == ACTION_RESTART_MODULE || action == ACTION_START_MODULE) {
                     handleAction(intent)
@@ -175,8 +184,14 @@ class SupervisorService : Service() {
                         manuallyStoppedIds.remove(toggledModuleId)
                     }
                 }
-                logInfo("Reloading supervisor config")
-                watchdogHandler?.post { reconcileModules() }
+                logInfo(
+                    if (toggledModuleId != null) {
+                        "Reloading supervisor config for $toggledModuleId"
+                    } else {
+                        "Reloading supervisor config"
+                    }
+                )
+                watchdogHandler?.post { reconcileModules(onlyModuleId = toggledModuleId) }
             }
             ACTION_START_MODULE -> {
                 val moduleId = intent.getStringExtra(EXTRA_MODULE_ID) ?: return
@@ -305,7 +320,7 @@ class SupervisorService : Service() {
         }
     }
 
-    private fun reconcileModules() {
+    private fun reconcileModules(onlyModuleId: String? = null) {
         if (!canRunModules()) {
             if (startedModuleIds.isNotEmpty()) {
                 logInfo("Not charging; stopping active modules")
@@ -317,6 +332,7 @@ class SupervisorService : Service() {
         // Stop any previously started modules that are now disabled (unless started manually).
         val enabledIds = ModuleRegistry.getEnabledModules().map { it.id }.toSet()
         for (startedId in startedModuleIds.toList()) {
+            if (!shouldReconcileModule(startedId, onlyModuleId)) continue
             if (startedId !in enabledIds && startedId !in manuallyStartedIds) {
                 ModuleRegistry.findById(startedId)?.let { stopSingleModule(it) }
             }
@@ -324,13 +340,26 @@ class SupervisorService : Service() {
 
         val now = SystemClock.elapsedRealtime()
         val managedModules = ModuleRegistry.modules.filter {
-            (it.id in enabledIds || it.id in manuallyStartedIds) && it.id !in manuallyStoppedIds
+            shouldReconcileModule(it.id, onlyModuleId) &&
+                (it.id in enabledIds || it.id in manuallyStartedIds) &&
+                it.id !in manuallyStoppedIds
         }
         for (module in managedModules) {
             if (!module.isInstalled()) continue
 
             val state = watchStates.getOrPut(module.id) { ModuleWatchState(startRequestedAtMs = now) }
-            if (state.crashLoopFailed || module.isFailureFatal()) continue
+            if (state.crashLoopFailed) continue
+            if (module.isFailureFatal()) {
+                state.crashLoopFailed = true
+                state.waitingForRestart = false
+                state.healthyOnce = false
+                state.unhealthySinceMs = 0L
+                startedModuleIds.remove(module.id)
+                val msg = "Module ${module.displayName} hit a fatal error; auto-restart stopped."
+                logError(msg)
+                postCrashLoopNotification(module, msg)
+                continue
+            }
 
             val running = try {
                 module.isRunning()
@@ -402,6 +431,18 @@ class SupervisorService : Service() {
             }
             if (_waitingReasons.value.containsKey(module.id)) {
                 updateWaitingReason(module.id, null)
+            }
+
+            if (module.isFailureFatal()) {
+                state.crashLoopFailed = true
+                state.waitingForRestart = false
+                state.healthyOnce = false
+                state.unhealthySinceMs = 0L
+                startedModuleIds.remove(module.id)
+                val msg = "Module ${module.displayName} hit a fatal error after exit; auto-restart stopped."
+                logError(msg)
+                postCrashLoopNotification(module, msg)
+                continue
             }
 
             if (!state.waitingForRestart) {
@@ -632,6 +673,10 @@ class SupervisorService : Service() {
             consecutiveFailures: Int,
             maxFailures: Int = MAX_CONSECUTIVE_FAILURES,
         ): Boolean = consecutiveFailures >= maxFailures
+
+        internal fun shouldReconcileModule(moduleId: String, onlyModuleId: String?): Boolean {
+            return onlyModuleId == null || moduleId == onlyModuleId
+        }
 
         internal fun isStartupGraceExpired(
             startedAtMs: Long,

@@ -1,5 +1,6 @@
 package com.example.pocketdroid.runtime
 
+import android.os.StatFs
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
@@ -11,6 +12,8 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 
 object TarGzExtractor {
 
@@ -57,6 +60,10 @@ object TarGzExtractor {
         targetDir: File,
         posixOps: PosixOps = androidPosixOps,
         progressInterval: Int = DEFAULT_PROGRESS_INTERVAL,
+        maxEntries: Int = DEFAULT_MAX_ENTRIES,
+        maxTotalBytes: Long = DEFAULT_MAX_TOTAL_BYTES,
+        maxEntryPathLength: Int = DEFAULT_MAX_ENTRY_PATH_LENGTH,
+        availableBytesProvider: ((File) -> Long?)? = ::defaultAvailableBytes,
         onProgress: (entriesExtracted: Int) -> Unit = {},
     ): Int {
         if (!targetDir.exists() && !targetDir.mkdirs()) {
@@ -70,7 +77,17 @@ object TarGzExtractor {
             rootCanonical + File.separator
         }
 
+        // Bound total extracted bytes by both explicit cap and free disk headroom (JVM-safe).
+        val availableBytes = runCatching { availableBytesProvider?.invoke(targetDir) }.getOrNull()
+        val effectiveByteLimit = when {
+            availableBytes == null -> maxTotalBytes
+            availableBytes <= FREE_SPACE_RESERVE_BYTES ->
+                throw IOException("Not enough free storage to extract archive (at least 128 MB free required)")
+            else -> minOf(maxTotalBytes, availableBytes - FREE_SPACE_RESERVE_BYTES)
+        }
+
         var count = 0
+        var totalBytesWritten = 0L
         var hardlinksAllowed = true
         val deferredHardLinks = mutableListOf<Pair<File, File>>()
         val deferredDirModes = mutableListOf<Pair<File, Int>>()
@@ -80,6 +97,12 @@ object TarGzExtractor {
                 TarArchiveInputStream(gzip).use { tar ->
                     while (true) {
                         val entry: TarArchiveEntry = tar.nextEntry ?: break
+                        if (entry.name.length > maxEntryPathLength) {
+                            throw IOException("Archive entry path exceeds $maxEntryPathLength characters: ${entry.name.take(80)}…")
+                        }
+                        if (count >= maxEntries) {
+                            throw IOException("Archive exceeds maximum allowed entry count ($maxEntries)")
+                        }
                         // Safely ignore device nodes, FIFOs, sockets, and unknown special entries.
                         if (entry.isCharacterDevice || entry.isBlockDevice || entry.isFIFO ||
                             (!entry.isDirectory && !entry.isSymbolicLink && !entry.isLink && !entry.isFile)
@@ -120,12 +143,16 @@ object TarGzExtractor {
                                 destFile.parentFile?.mkdirs()
                                 if (linkTarget.exists() || posixOps.readlink(linkTarget.absolutePath) != null) {
                                     if (destFile.exists() || isSymlink(destFile)) destFile.delete()
-                                    hardlinksAllowed = createHardlinkOrCopy(
+                                    val result = createHardlinkOrCopy(
                                         target = linkTarget,
                                         dest = destFile,
                                         posixOps = posixOps,
                                         tryHardlink = hardlinksAllowed,
+                                        currentTotal = totalBytesWritten,
+                                        maxTotalBytes = effectiveByteLimit,
                                     )
+                                    hardlinksAllowed = result.hardlinksAllowed
+                                    totalBytesWritten = result.totalBytesWritten
                                 } else {
                                     deferredHardLinks.add(linkTarget to destFile)
                                 }
@@ -134,7 +161,12 @@ object TarGzExtractor {
                                 destFile.parentFile?.mkdirs()
                                 if (destFile.exists()) destFile.delete()
                                 FileOutputStream(destFile).use { output ->
-                                    tar.copyTo(output)
+                                    totalBytesWritten = copyWithLimit(
+                                        input = tar,
+                                        output = output,
+                                        currentTotal = totalBytesWritten,
+                                        maxTotalBytes = effectiveByteLimit,
+                                    )
                                 }
                                 if (entry.mode > 0) {
                                     val fileMode = (entry.mode and MODE_MASK) or OWNER_RW
@@ -155,12 +187,16 @@ object TarGzExtractor {
         for ((target, link) in deferredHardLinks) {
             if (target.exists() || posixOps.readlink(target.absolutePath) != null) {
                 if (link.exists() || isSymlink(link)) link.delete()
-                hardlinksAllowed = createHardlinkOrCopy(
+                val result = createHardlinkOrCopy(
                     target = target,
                     dest = link,
                     posixOps = posixOps,
                     tryHardlink = hardlinksAllowed,
+                    currentTotal = totalBytesWritten,
+                    maxTotalBytes = effectiveByteLimit,
                 )
+                hardlinksAllowed = result.hardlinksAllowed
+                totalBytesWritten = result.totalBytesWritten
             }
         }
 
@@ -175,16 +211,23 @@ object TarGzExtractor {
         return count
     }
 
+    internal data class HardlinkResult(
+        val hardlinksAllowed: Boolean,
+        val totalBytesWritten: Long,
+    )
+
     internal fun createHardlinkOrCopy(
         target: File,
         dest: File,
         posixOps: PosixOps,
         tryHardlink: Boolean,
-    ): Boolean {
+        currentTotal: Long,
+        maxTotalBytes: Long,
+    ): HardlinkResult {
         if (tryHardlink) {
             try {
                 posixOps.hardlink(target.absolutePath, dest.absolutePath)
-                return true
+                return HardlinkResult(hardlinksAllowed = true, totalBytesWritten = currentTotal)
             } catch (e: Exception) {
                 if (!isHardlinkFallbackError(e)) {
                     throw e
@@ -195,10 +238,16 @@ object TarGzExtractor {
         val symTarget = posixOps.readlink(target.absolutePath)
         if (symTarget != null) {
             posixOps.symlink(symTarget, dest.absolutePath)
-            return false
+            return HardlinkResult(hardlinksAllowed = false, totalBytesWritten = currentTotal)
         }
-        copyFilePreservingMode(target, dest, posixOps)
-        return false
+        val updatedTotal = copyFilePreservingMode(
+            source = target,
+            dest = dest,
+            posixOps = posixOps,
+            currentTotal = currentTotal,
+            maxTotalBytes = maxTotalBytes,
+        )
+        return HardlinkResult(hardlinksAllowed = false, totalBytesWritten = updatedTotal)
     }
 
     internal fun isHardlinkFallbackError(error: Throwable): Boolean {
@@ -216,11 +265,22 @@ object TarGzExtractor {
             msg.contains("Operation not permitted", ignoreCase = true)
     }
 
-    private fun copyFilePreservingMode(source: File, dest: File, posixOps: PosixOps) {
+    private fun copyFilePreservingMode(
+        source: File,
+        dest: File,
+        posixOps: PosixOps,
+        currentTotal: Long,
+        maxTotalBytes: Long,
+    ): Long {
         dest.parentFile?.mkdirs()
-        FileInputStream(source).use { input ->
+        val updatedTotal = FileInputStream(source).use { input ->
             FileOutputStream(dest).use { output ->
-                input.copyTo(output, bufferSize = COPY_BUFFER_SIZE)
+                copyWithLimit(
+                    input = input,
+                    output = output,
+                    currentTotal = currentTotal,
+                    maxTotalBytes = maxTotalBytes,
+                )
             }
         }
         val sourceMode = posixOps.statMode(source.absolutePath)
@@ -230,6 +290,7 @@ object TarGzExtractor {
             else -> DEFAULT_FILE_MODE
         }
         posixOps.chmod(dest.absolutePath, mode)
+        return updatedTotal
     }
 
     internal fun resolveSafeDestination(
@@ -254,6 +315,33 @@ object TarGzExtractor {
         }
     }
 
+    internal fun copyWithLimit(
+        input: InputStream,
+        output: OutputStream,
+        currentTotal: Long,
+        maxTotalBytes: Long,
+    ): Long {
+        val buffer = ByteArray(COPY_BUFFER_SIZE)
+        var total = currentTotal
+        while (true) {
+            val read = input.read(buffer)
+            if (read <= 0) break
+            total += read
+            if (total > maxTotalBytes) {
+                throw IOException("Archive exceeds maximum allowed extracted size ($maxTotalBytes bytes)")
+            }
+            output.write(buffer, 0, read)
+        }
+        return total
+    }
+
+    internal fun defaultAvailableBytes(targetDir: File): Long? {
+        return runCatching {
+            val stat = StatFs(targetDir.absolutePath)
+            stat.availableBytes
+        }.getOrNull()
+    }
+
     private const val MODE_MASK = 0x1FF // 0777
     private const val OWNER_RW = 0x180  // 0600
     private const val OWNER_RWX = 0x1C0 // 0700
@@ -261,4 +349,10 @@ object TarGzExtractor {
     private const val DEFAULT_EXEC_MODE = 0x1ED // 0755
     private const val COPY_BUFFER_SIZE = 64 * 1024
     const val DEFAULT_PROGRESS_INTERVAL = 250
+    const val DEFAULT_MAX_ENTRIES = 250_000
+    const val DEFAULT_MAX_TOTAL_BYTES = 4L * 1024L * 1024L * 1024L
+    const val BACKUP_MAX_ENTRIES = 50_000
+    const val BACKUP_MAX_TOTAL_BYTES = 2L * 1024L * 1024L * 1024L
+    const val DEFAULT_MAX_ENTRY_PATH_LENGTH = 1024
+    const val FREE_SPACE_RESERVE_BYTES = 128L * 1024L * 1024L
 }

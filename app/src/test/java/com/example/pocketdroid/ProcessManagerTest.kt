@@ -1,5 +1,6 @@
 package com.example.pocketdroid
 
+import com.example.pocketdroid.runtime.PersistedPidMeta
 import com.example.pocketdroid.runtime.ProcessManager
 import com.example.pocketdroid.runtime.ProcessTreeTerminator
 import org.junit.Assert.assertEquals
@@ -174,5 +175,30 @@ class ProcessManagerTest {
         assertFalse(result.stopped)
         assertEquals(listOf(200, 100), result.remainingPids)
         assertTrue(result.error!!.contains("still alive"))
+    }
+
+    @Test
+    fun pidMetaRoundTripAndProcStatStartTimeHandleNestedParens() {
+        val meta = PersistedPidMeta(
+            moduleId = "n8n",
+            pid = 12345,
+            startTimeTicks = 987654321L,
+            cmdlineSignature = "n8n",
+        )
+        val encoded = ProcessManager.encodePidMeta(meta)
+        assertEquals(meta, ProcessManager.parsePidMeta(encoded))
+        assertNull(ProcessManager.parsePidMeta("broken\ncontent\n"))
+
+        // Build a synthetic /proc/<pid>/stat line whose comm contains spaces and parentheses.
+        // After ") ", field 3 (state) is index 0, so field 22 (starttime) is index 19.
+        val fieldsAfterComm = (0..18).map { if (it == 0) "S" else it.toString() } + listOf("987654321", "0")
+        val statLine = "12345 (libproot (1)) ${fieldsAfterComm.joinToString(" ")}"
+        assertEquals(987654321L, ProcessManager.parseProcStartTimeTicks(statLine))
+
+        val cmdline = ProcessManager.normalizeCmdline("/data/lib/libproot.so\u0000/bin/sh\u0000-c\u0000exec n8n start\u0000")
+        assertTrue(ProcessManager.matchesRunningProcess(meta, 987654321L, cmdline))
+        // Recycled PID (different startTimeTicks) or wrong cmdline must NOT match.
+        assertFalse(ProcessManager.matchesRunningProcess(meta, 111111L, cmdline))
+        assertFalse(ProcessManager.matchesRunningProcess(meta, 987654321L, "/system/bin/app_process"))
     }
 }

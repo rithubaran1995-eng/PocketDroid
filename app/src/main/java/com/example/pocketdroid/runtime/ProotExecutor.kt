@@ -71,6 +71,13 @@ class ProotExecutor(
                 }
             }
             process.waitFor()
+        } catch (e: IOException) {
+            LogStore.append(tag, "Command stream closed: ${e.message}", LogStore.Level.DEBUG)
+            runCatching { process.waitFor() }.getOrDefault(-1)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            runCatching { process.destroyForcibly() }
+            -1
         } finally {
             done.set(true)
             heartbeatThread?.interrupt()
@@ -86,7 +93,7 @@ class ProotExecutor(
     ): Process {
         ensureReadyOrThrow()
         val process = createProcessBuilder(shellCommand, workDir, extraEnv).start()
-        thread(name = "ProotLog-$tag", isDaemon = true) {
+        val readerThread = thread(start = false, name = "ProotLog-$tag", isDaemon = true) {
             try {
                 process.inputStream.bufferedReader().useLines { lines ->
                     lines.forEach { line ->
@@ -97,8 +104,12 @@ class ProotExecutor(
                 }
             } catch (e: IOException) {
                 LogStore.append(tag, "Log stream closed: ${e.message}", LogStore.Level.DEBUG)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
             }
         }
+        readerThread.uncaughtExceptionHandler = safeUncaughtHandler(tag)
+        readerThread.start()
         return process
     }
 
@@ -112,6 +123,7 @@ class ProotExecutor(
             rootfsPath = paths.rootfsDir.absolutePath,
             workDir = workDir,
             extraEnv = extraEnv,
+            prootShmDir = paths.prootShmDir.absolutePath,
         )
         return ProcessBuilder(command).apply {
             redirectErrorStream(true)
@@ -139,6 +151,7 @@ class ProotExecutor(
             shellCommand = shellCommand,
             workDir = workDir,
             extraEnv = extraEnv,
+            prootShmDir = paths.prootShmDir.absolutePath,
         )
         return ProcessBuilder(command).apply {
             redirectErrorStream(true)
@@ -159,13 +172,23 @@ class ProotExecutor(
         const val DEFAULT_WORK_DIR = "/root"
         const val DEFAULT_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
+        internal fun safeUncaughtHandler(tag: String): Thread.UncaughtExceptionHandler =
+            Thread.UncaughtExceptionHandler { thread, throwable ->
+                LogStore.append(
+                    tag,
+                    "Reader thread ${thread.name} stopped: ${throwable::class.java.simpleName}: ${throwable.message.orEmpty()}",
+                    LogStore.Level.WARN,
+                )
+            }
+
         internal fun buildInteractiveCommand(
             prootPath: String,
             rootfsPath: String,
             workDir: String = DEFAULT_WORK_DIR,
             extraEnv: Map<String, String> = emptyMap(),
+            prootShmDir: String = "$rootfsPath/tmp",
         ): List<String> = buildList {
-            addAll(buildBaseArgs(prootPath, rootfsPath, workDir, extraEnv))
+            addAll(buildBaseArgs(prootPath, rootfsPath, workDir, extraEnv, prootShmDir))
             add("/bin/sh")
         }
 
@@ -175,8 +198,9 @@ class ProotExecutor(
             shellCommand: String,
             workDir: String = DEFAULT_WORK_DIR,
             extraEnv: Map<String, String> = emptyMap(),
+            prootShmDir: String = "$rootfsPath/tmp",
         ): List<String> = buildList {
-            addAll(buildBaseArgs(prootPath, rootfsPath, workDir, extraEnv))
+            addAll(buildBaseArgs(prootPath, rootfsPath, workDir, extraEnv, prootShmDir))
             add("/bin/sh")
             add("-c")
             add(shellCommand)
@@ -187,6 +211,7 @@ class ProotExecutor(
             rootfsPath: String,
             workDir: String,
             extraEnv: Map<String, String>,
+            prootShmDir: String,
         ): List<String> = buildList {
             add(prootPath)
             add("--link2symlink")
@@ -200,7 +225,7 @@ class ProotExecutor(
             add("-b")
             add("/sys")
             add("-b")
-            add("$rootfsPath/tmp:/dev/shm")
+            add("$prootShmDir:/dev/shm")
             add("-w")
             add(workDir)
             add("/usr/bin/env")
@@ -221,5 +246,15 @@ class ProotExecutor(
             "PROOT_TMP_DIR" to prootTmpDir,
             "PROOT_LOADER" to prootLoaderPath,
         )
+
+        /**
+         * Strips PRoot-specific environment variables so host Android binaries never inherit
+         * `LD_LIBRARY_PATH` pointing at `nativeLibDir`.
+         */
+        internal fun buildSanitizedHostEnvironment(baseEnv: Map<String, String>): Map<String, String> {
+            return baseEnv.filterKeys { key ->
+                key != "LD_LIBRARY_PATH" && key != "PROOT_TMP_DIR" && key != "PROOT_LOADER"
+            }
+        }
     }
 }

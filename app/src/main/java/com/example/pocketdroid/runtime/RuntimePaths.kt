@@ -32,13 +32,33 @@ class RuntimePaths(context: Context) {
 
     val rootfsDir: File = File(appContext.filesDir, ROOTFS_DIR_NAME)
     val prootTmpDir: File = File(appContext.filesDir, PROOT_TMP_DIR_NAME)
+    val prootShmDir: File = File(appContext.filesDir, PROOT_SHM_DIR_NAME)
     val downloadsDir: File = File(appContext.cacheDir, DOWNLOADS_DIR_NAME)
     val markerFile: File = File(rootfsDir, ROOTFS_MARKER_NAME)
 
     fun ensureBaseDirs() {
         rootfsDir.mkdirs()
         prootTmpDir.mkdirs()
+        prootShmDir.mkdirs()
+        prootShmDir.setReadable(true, true)
+        prootShmDir.setWritable(true, true)
+        prootShmDir.setExecutable(true, true)
         downloadsDir.mkdirs()
+    }
+
+    /**
+     * Clears leftover files inside the private /dev/shm bind directory strictly when
+     * no supervised modules are active (call AFTER orphan reaping and BEFORE starting modules).
+     */
+    fun clearProotShmIfIdle(hasRunningModules: Boolean): Int {
+        if (hasRunningModules || !prootShmDir.isDirectory) return 0
+        var removed = 0
+        prootShmDir.listFiles()?.forEach { child ->
+            if (runCatching { child.deleteRecursively() }.getOrDefault(false)) {
+                removed += 1
+            }
+        }
+        return removed
     }
 
     fun isRootfsInstalled(): Boolean = markerFile.isFile
@@ -94,6 +114,7 @@ class RuntimePaths(context: Context) {
 
         private const val ROOTFS_DIR_NAME = "alpine-rootfs"
         private const val PROOT_TMP_DIR_NAME = "proot-tmp"
+        private const val PROOT_SHM_DIR_NAME = "proot-shm"
         private const val DOWNLOADS_DIR_NAME = "downloads"
         private const val ROOTFS_MARKER_NAME = ".pocketdroid_rootfs"
     }

@@ -26,7 +26,11 @@ class LocalNetworkAddressTest {
         assertEquals(NetworkAddressType.WIFI_OR_HOTSPOT, LocalNetworkAddressMonitor.classifyInterface("wlan0"))
         assertEquals(NetworkAddressType.USB_ETHERNET, LocalNetworkAddressMonitor.classifyInterface("rndis0"))
         assertEquals(NetworkAddressType.USB_ETHERNET, LocalNetworkAddressMonitor.classifyInterface("eth0"))
-        assertEquals(NetworkAddressType.OTHER, LocalNetworkAddressMonitor.classifyInterface("tun0"))
+        assertEquals(NetworkAddressType.VPN_TUN, LocalNetworkAddressMonitor.classifyInterface("tun0"))
+        assertEquals(NetworkAddressType.VPN_TUN, LocalNetworkAddressMonitor.classifyInterface("tap0"))
+        assertEquals(NetworkAddressType.VPN_TUN, LocalNetworkAddressMonitor.classifyInterface("tailscale0"))
+        assertEquals(NetworkAddressType.VPN_TUN, LocalNetworkAddressMonitor.classifyInterface("wg0"))
+        assertEquals(NetworkAddressType.VPN_TUN, LocalNetworkAddressMonitor.classifyInterface("ppp0"))
     }
 
     @Test
@@ -43,7 +47,7 @@ class LocalNetworkAddressTest {
     }
 
     @Test
-    fun rankAndFilterOrdersHotspotThenWifiThenUsbThenOtherAndDropsExcluded() {
+    fun rankAndFilterOrdersHotspotThenWifiThenUsbThenOtherThenVpnAndDropsExcluded() {
         val raw = listOf(
             "rmnet_data0" to "100.64.0.1",
             "ccmni0" to "10.20.30.40",
@@ -51,6 +55,8 @@ class LocalNetworkAddressTest {
             "wlan0" to "169.254.1.2",
             "lo" to "127.0.0.1",
             "tun0" to "10.8.0.2",
+            "wg0" to "10.9.0.2",
+            "bridge0" to "172.17.0.1",
             "eth0" to "192.168.7.2",
             "rndis0" to "192.168.42.129",
             "wlan0" to "192.168.1.42",
@@ -66,7 +72,9 @@ class LocalNetworkAddressTest {
                 "wlan0" to "192.168.1.42",
                 "eth0" to "192.168.7.2",
                 "rndis0" to "192.168.42.129",
+                "bridge0" to "172.17.0.1",
                 "tun0" to "10.8.0.2",
+                "wg0" to "10.9.0.2",
             ),
             ranked.map { it.interfaceName to it.ip },
         )
@@ -74,6 +82,8 @@ class LocalNetworkAddressTest {
         assertEquals(NetworkAddressType.WIFI_OR_HOTSPOT, ranked[1].type)
         assertEquals(NetworkAddressType.USB_ETHERNET, ranked[2].type)
         assertEquals(NetworkAddressType.OTHER, ranked[4].type)
+        assertEquals(NetworkAddressType.VPN_TUN, ranked[5].type)
+        assertEquals(NetworkAddressType.VPN_TUN, ranked[6].type)
     }
 
     @Test

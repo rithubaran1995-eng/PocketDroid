@@ -69,6 +69,7 @@ data class FilesUiState(
     val renameTarget: RootfsEntry? = null,
     val renameDraft: String = "",
     val deleteTarget: RootfsEntry? = null,
+    val deleteConfirmDraft: String = "",
     val copyTextEvent: String? = null,
     val openInShellEvent: String? = null,
     val exportPathPending: String? = null,
@@ -87,6 +88,9 @@ data class FilesUiState(
     val pendingRestore: BackupPreview? = null,
     val deleteBackupTarget: BackupEntry? = null,
 ) {
+    val isCriticalDeleteTarget: Boolean
+        get() = deleteTarget?.alpinePath?.let(RootfsFileManager::isCriticalDeletePath) == true
+
     val isBackupsView: Boolean
         get() = currentPath == EverydayPresentation.BACKUPS_VIRTUAL_PATH
 
@@ -596,11 +600,17 @@ class FilesViewModel(
     }
 
     fun onRequestDelete(entry: RootfsEntry) {
-        _uiState.update { it.copy(deleteTarget = entry) }
+        _uiState.update { it.copy(deleteTarget = entry, deleteConfirmDraft = "") }
+    }
+
+    fun onDeleteConfirmDraftChanged(text: String) {
+        _uiState.update { it.copy(deleteConfirmDraft = text) }
     }
 
     fun onConfirmDelete() {
-        val target = _uiState.value.deleteTarget ?: return
+        val state = _uiState.value
+        val target = state.deleteTarget ?: return
+        if (state.isCriticalDeleteTarget && state.deleteConfirmDraft != "delete") return
         viewModelScope.launch {
             val result = filesRepository.delete(target.alpinePath)
             _uiState.update { current ->
@@ -608,12 +618,14 @@ class FilesViewModel(
                     onSuccess = {
                         current.copy(
                             deleteTarget = null,
+                            deleteConfirmDraft = "",
                             userMessage = "Deleted ${target.name}",
                         )
                     },
                     onFailure = { err ->
                         current.copy(
                             deleteTarget = null,
+                            deleteConfirmDraft = "",
                             errorMessage = err.message ?: "Delete failed",
                         )
                     },
@@ -624,7 +636,7 @@ class FilesViewModel(
     }
 
     fun onDismissDeleteDialog() {
-        _uiState.update { it.copy(deleteTarget = null) }
+        _uiState.update { it.copy(deleteTarget = null, deleteConfirmDraft = "") }
     }
 
     fun onImportFromUri(uri: Uri) {

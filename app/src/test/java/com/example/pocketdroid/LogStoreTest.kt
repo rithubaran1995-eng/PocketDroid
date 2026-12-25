@@ -2,6 +2,7 @@ package com.example.pocketdroid
 
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -49,5 +50,30 @@ class LogStoreTest {
         LogStore.append("Test", "hello")
         LogStore.clear()
         assertTrue(LogStore.entries.value.isEmpty())
+    }
+
+    @Test
+    fun appendRedactsSensitiveSecretsAutomatically() {
+        val raw = listOf(
+            "tskey-auth-k123456-SECRETVAL",
+            "https://www.duckdns.org/update?domains=myhome&token=abc123def&ip=",
+            "Authorization: Bearer super_secret_token_99",
+            "--auth-key=my-auth-key-value",
+            "--token=cf_tunnel_tok_42",
+            "{\"encryptionKey\":\"superSecretEncryptionKey123\"}",
+            "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c",
+        ).joinToString(" | ")
+
+        LogStore.append("SecurityTest", raw)
+        val stored = LogStore.entries.value.single().message
+
+        assertFalse(stored.contains("SECRETVAL"))
+        assertFalse(stored.contains("abc123def"))
+        assertFalse(stored.contains("super_secret_token_99"))
+        assertFalse(stored.contains("my-auth-key-value"))
+        assertFalse(stored.contains("cf_tunnel_tok_42"))
+        assertFalse(stored.contains("superSecretEncryptionKey123"))
+        assertFalse(stored.contains("SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"))
+        assertTrue(stored.contains("[REDACTED]"))
     }
 }

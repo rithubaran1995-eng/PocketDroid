@@ -179,7 +179,11 @@ class CloudflareTunnelModule : Module {
                 workDir = "/root",
                 onOutputLine = { line -> handleOutputLine(line) },
             )
-            ProcessManager.register(id = id, process = process)
+            ProcessManager.register(
+                id = id,
+                process = process,
+                cmdlineSignature = "cloudflared",
+            )
         } catch (e: Exception) {
             val message = e.message ?: e::class.java.simpleName
             lastError = message
@@ -279,10 +283,10 @@ class CloudflareTunnelModule : Module {
         internal fun buildStartCommand(targetPort: Int, useTokenFile: Boolean): String {
             return if (useTokenFile) {
                 "chmod 600 $TOKEN_FILE_GUEST_PATH && " +
-                    "exec /usr/local/bin/cloudflared tunnel --no-autoupdate run --token-file $TOKEN_FILE_GUEST_PATH"
+                    "exec /usr/local/bin/cloudflared tunnel --no-autoupdate --protocol http2 run --token-file $TOKEN_FILE_GUEST_PATH"
             } else {
                 val safePort = targetPort.coerceIn(1, 65535)
-                "exec /usr/local/bin/cloudflared tunnel --no-autoupdate --url http://127.0.0.1:$safePort"
+                "exec /usr/local/bin/cloudflared tunnel --no-autoupdate --protocol http2 --url http://127.0.0.1:$safePort"
             }
         }
 

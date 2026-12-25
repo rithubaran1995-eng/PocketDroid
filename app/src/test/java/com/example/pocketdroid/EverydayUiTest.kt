@@ -187,6 +187,21 @@ class EverydayUiTest {
         assertEquals("Backup saved", activity[0].title)
         assertEquals("n8n Automation is running", activity[1].title)
     }
+
+    @Test
+    fun sortModulesOrdersRunningThenStartingThenInstalledThenNotInstalled() {
+        val input = listOf(
+            ModuleInfo("ssh_tunnel", "SSH Tunnel", 5678, false, ModuleStatus.NOT_INSTALLED, isInstalled = false),
+            ModuleInfo("tailscale", "Tailscale", 5678, false, ModuleStatus.STOPPED, isInstalled = true),
+            ModuleInfo("cloudflared", "Cloudflare Tunnel", 5678, false, ModuleStatus.STARTING, isInstalled = true),
+            ModuleInfo("n8n", "n8n", 5678, true, ModuleStatus.RUNNING, isInstalled = true),
+        )
+        val sorted = com.example.pocketdroid.data.ModulesRepository.sortModules(input)
+        assertEquals(
+            listOf("n8n", "cloudflared", "tailscale", "ssh_tunnel"),
+            sorted.map { it.id },
+        )
+    }
 }
 
 internal class InMemorySharedPreferences : SharedPreferences {

@@ -217,6 +217,7 @@ fun FilesRoute(
         onDismissRename = viewModel::onDismissRenameDialog,
         onConfirmDelete = viewModel::onConfirmDelete,
         onDismissDelete = viewModel::onDismissDeleteDialog,
+        onDeleteConfirmDraftChanged = viewModel::onDeleteConfirmDraftChanged,
         onDismissError = viewModel::onErrorDismissed,
         modifier = modifier,
     )
@@ -270,6 +271,7 @@ fun FilesContent(
     onDismissRename: () -> Unit = {},
     onConfirmDelete: () -> Unit = {},
     onDismissDelete: () -> Unit = {},
+    onDeleteConfirmDraftChanged: (String) -> Unit = {},
 ) {
     val breadcrumbs = remember(uiState.currentPath, uiState.developerMode) {
         EverydayPresentation.buildBreadcrumbs(uiState.currentPath, uiState.developerMode)
@@ -910,18 +912,46 @@ fun FilesContent(
             deleteTarget.isDirectory -> "folder"
             else -> "file"
         }
+        val isCritical = uiState.isCriticalDeleteTarget
+        val canConfirmDelete = !isCritical || uiState.deleteConfirmDraft == "delete"
         AlertDialog(
             onDismissRequest = onDismissDelete,
-            title = { Text(text = "Delete $kindLabel?") },
+            title = { Text(text = if (isCritical) "Delete critical $kindLabel?" else "Delete $kindLabel?") },
             text = {
-                Text(
-                    text = "Are you sure you want to delete \"${deleteTarget.name}\"? This cannot be undone.",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = if (isCritical) {
+                            "\"${deleteTarget.alpinePath}\" contains important server or n8n data. Deleting it can break your workflows or settings and cannot be undone."
+                        } else {
+                            "Are you sure you want to delete \"${deleteTarget.name}\"? This cannot be undone."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (isCritical) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (isCritical) {
+                        OutlinedTextField(
+                            value = uiState.deleteConfirmDraft,
+                            onValueChange = onDeleteConfirmDraftChanged,
+                            label = { Text(text = "Type delete to confirm") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
             },
             confirmButton = {
-                TextButton(onClick = onConfirmDelete) {
-                    Text(text = "Delete", color = MaterialTheme.colorScheme.error)
+                TextButton(
+                    onClick = onConfirmDelete,
+                    enabled = canConfirmDelete,
+                ) {
+                    Text(
+                        text = "Delete",
+                        color = if (canConfirmDelete) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                        },
+                    )
                 }
             },
             dismissButton = {

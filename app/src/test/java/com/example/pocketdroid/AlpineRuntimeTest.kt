@@ -208,6 +208,134 @@ class AlpineRuntimeTest {
         assertTrue(chmodCalls.any { it.first.endsWith("tool-deferred") && it.second == 0b111_101_101 })
     }
 
+    @Test
+    fun tarGzExtractorEnforcesEntryCountSizeAndPathLengthGuards() {
+        val archive = tempFolder.newFile("bomb.tar.gz")
+        val targetDir = tempFolder.newFolder("extract-limits")
+        val noopOps = object : TarGzExtractor.PosixOps {
+            override fun symlink(target: String, path: String) = Unit
+            override fun hardlink(target: String, path: String) = Unit
+            override fun chmod(path: String, mode: Int) = Unit
+        }
+        createArchive(archive) { tar ->
+            repeat(3) { i ->
+                val data = "0123456789".toByteArray(Charsets.UTF_8)
+                val entry = TarArchiveEntry("dir/file-$i.txt").apply { size = data.size.toLong() }
+                tar.putArchiveEntry(entry)
+                tar.write(data)
+                tar.closeArchiveEntry()
+            }
+        }
+
+        // maxEntries exceeded
+        val entryErr = runCatching {
+            TarGzExtractor.extract(
+                archiveFile = archive,
+                targetDir = targetDir,
+                posixOps = noopOps,
+                maxEntries = 2,
+                availableBytesProvider = { null },
+            )
+        }.exceptionOrNull()
+        assertTrue(entryErr?.message?.contains("maximum allowed entry count") == true)
+
+        // maxTotalBytes exceeded
+        val sizeErr = runCatching {
+            TarGzExtractor.extract(
+                archiveFile = archive,
+                targetDir = targetDir,
+                posixOps = noopOps,
+                maxTotalBytes = 15L,
+                availableBytesProvider = { null },
+            )
+        }.exceptionOrNull()
+        assertTrue(sizeErr?.message?.contains("maximum allowed extracted size") == true)
+
+        // maxEntryPathLength exceeded
+        val longNameArchive = tempFolder.newFile("longpath.tar.gz")
+        createArchive(longNameArchive) { tar ->
+            val longPath = "a/".repeat(600) + "file.txt"
+            val entry = TarArchiveEntry(longPath).apply { size = 1L }
+            tar.putArchiveEntry(entry)
+            tar.write(byteArrayOf('x'.code.toByte()))
+            tar.closeArchiveEntry()
+        }
+        val pathErr = runCatching {
+            TarGzExtractor.extract(
+                archiveFile = longNameArchive,
+                targetDir = targetDir,
+                posixOps = noopOps,
+                maxEntryPathLength = 1024,
+                availableBytesProvider = { null },
+            )
+        }.exceptionOrNull()
+        assertTrue(pathErr?.message?.contains("exceeds 1024 characters") == true)
+    }
+
+    @Test
+    fun tarGzExtractorRejectsLowFreeSpaceAndHardlinkCopyBombs() {
+        val archive = tempFolder.newFile("low-space.tar.gz")
+        val targetDir = tempFolder.newFolder("extract-low-space")
+        val noopOps = object : TarGzExtractor.PosixOps {
+            override fun symlink(target: String, path: String) = Unit
+            override fun hardlink(target: String, path: String) = Unit
+            override fun chmod(path: String, mode: Int) = Unit
+        }
+        createArchive(archive) { tar ->
+            val data = "hello".toByteArray(Charsets.UTF_8)
+            val entry = TarArchiveEntry("file.txt").apply { size = data.size.toLong() }
+            tar.putArchiveEntry(entry)
+            tar.write(data)
+            tar.closeArchiveEntry()
+        }
+
+        // (a) Low free space fails fast before extracting any entry.
+        val lowSpaceErr = runCatching {
+            TarGzExtractor.extract(
+                archiveFile = archive,
+                targetDir = targetDir,
+                posixOps = noopOps,
+                availableBytesProvider = { 64L * 1024L * 1024L },
+            )
+        }.exceptionOrNull()
+        assertTrue(lowSpaceErr?.message?.contains("Not enough free storage") == true)
+        assertTrue(targetDir.listFiles().isNullOrEmpty())
+
+        // (b) Hardlink EACCES fallback copy accumulates into totalBytesWritten and triggers maxTotalBytes.
+        val hardlinkBomb = tempFolder.newFile("hardlink-bomb.tar.gz")
+        val hardlinkTarget = tempFolder.newFolder("extract-hardlink-bomb")
+        createArchive(hardlinkBomb) { tar ->
+            val data = "0123456789".toByteArray(Charsets.UTF_8) // 10 bytes
+            val fileEntry = TarArchiveEntry("base.txt").apply { size = data.size.toLong() }
+            tar.putArchiveEntry(fileEntry)
+            tar.write(data)
+            tar.closeArchiveEntry()
+
+            val linkEntry = TarArchiveEntry("copy-via-eacces.txt", TarArchiveEntry.LF_LINK).apply {
+                linkName = "base.txt"
+            }
+            tar.putArchiveEntry(linkEntry)
+            tar.closeArchiveEntry()
+        }
+        val eaccesOps = object : TarGzExtractor.PosixOps {
+            override fun symlink(target: String, path: String) = Unit
+            override fun hardlink(target: String, path: String) {
+                throw IOException("link failed: EACCES (Permission denied)")
+            }
+            override fun chmod(path: String, mode: Int) = Unit
+        }
+        val bombErr = runCatching {
+            TarGzExtractor.extract(
+                archiveFile = hardlinkBomb,
+                targetDir = hardlinkTarget,
+                posixOps = eaccesOps,
+                maxTotalBytes = 15L, // base.txt = 10B fits, copy = +10B (20B > 15B) must fail
+                availableBytesProvider = { null },
+            )
+        }.exceptionOrNull()
+        assertTrue(bombErr?.message?.contains("maximum allowed extracted size") == true)
+    }
+
     private fun createArchive(file: File, populate: (TarArchiveOutputStream) -> Unit) {
         FileOutputStream(file).use { out ->
             GzipCompressorOutputStream(out).use { gzip ->

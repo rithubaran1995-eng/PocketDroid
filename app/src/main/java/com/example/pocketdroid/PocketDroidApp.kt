@@ -19,6 +19,7 @@ class PocketDroidApp : Application() {
                 memoryOnly = prefs.logsInMemoryOnly,
             )
         )
+        com.example.pocketdroid.runtime.ProcessManager.configurePidDir(File(filesDir, "pids"))
         ModuleRegistry.init(this)
         container = PocketDroidContainer(this)
     }

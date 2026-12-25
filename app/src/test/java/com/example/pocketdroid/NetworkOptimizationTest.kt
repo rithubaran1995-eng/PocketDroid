@@ -79,4 +79,24 @@ class NetworkOptimizationTest {
         assertEquals(0L..0L, tiny[0].start..tiny[0].endInclusive)
         assertEquals(1L..1L, tiny[1].start..tiny[1].endInclusive)
     }
+
+    @Test
+    fun alpineDnsSyncEnsuresLocalhostHostsEntriesWhilePreservingCustomLines() {
+        assertEquals(AlpineDnsSync.DEFAULT_HOSTS_CONTENT, AlpineDnsSync.ensureLocalhostEntries(null))
+        assertEquals(AlpineDnsSync.DEFAULT_HOSTS_CONTENT, AlpineDnsSync.ensureLocalhostEntries("   "))
+
+        val customComplete = "127.0.0.1 localhost\n::1 localhost\n10.0.0.5 mynas.local\n"
+        assertEquals(customComplete, AlpineDnsSync.ensureLocalhostEntries(customComplete))
+
+        val partial = "10.0.0.5 mynas.local\n127.0.0.1 localhost"
+        val updated = AlpineDnsSync.ensureLocalhostEntries(partial)
+        assertTrue(updated.contains("10.0.0.5 mynas.local"))
+        assertTrue(updated.contains("127.0.0.1 localhost"))
+        assertTrue(updated.contains("::1 localhost"))
+
+        val rootfsDir = tempFolder.newFolder("rootfs-hosts")
+        assertTrue(AlpineDnsSync.syncHosts(rootfsDir))
+        assertFalse(AlpineDnsSync.syncHosts(rootfsDir))
+        assertEquals(AlpineDnsSync.DEFAULT_HOSTS_CONTENT, File(rootfsDir, "etc/hosts").readText(Charsets.UTF_8))
+    }
 }

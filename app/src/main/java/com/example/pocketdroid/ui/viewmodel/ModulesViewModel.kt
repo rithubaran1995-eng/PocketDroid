@@ -68,10 +68,13 @@ class ModulesViewModel(
         }
         viewModelScope.launch {
             refresh()
-            while (true) {
-                delay(POLL_INTERVAL)
-                modulesRepository.refreshModules()
-            }
+        }
+    }
+
+    suspend fun pollWhileVisible() {
+        while (true) {
+            modulesRepository.refreshModules()
+            delay(POLL_INTERVAL)
         }
     }
 

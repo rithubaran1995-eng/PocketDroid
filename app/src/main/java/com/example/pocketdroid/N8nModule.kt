@@ -272,6 +272,7 @@ class N8nModule : Module {
                 id = id,
                 process = process,
                 portFreeCheck = { !isPortInUse(LOCAL_HOST, port) },
+                cmdlineSignature = "n8n",
             )
         } catch (e: Exception) {
             val message = e.message ?: e::class.java.simpleName

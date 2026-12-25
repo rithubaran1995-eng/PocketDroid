@@ -5,12 +5,14 @@ import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkRequest
+import com.example.pocketdroid.runtime.AlpineDnsSync
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.net.Inet4Address
 import java.net.NetworkInterface
@@ -23,6 +25,7 @@ enum class NetworkAddressType(
     WIFI_OR_HOTSPOT("Wi-Fi or hotspot", 1),
     USB_ETHERNET("USB/Ethernet", 2),
     OTHER("Other", 3),
+    VPN_TUN("VPN/Tunnel", 4),
 }
 
 data class LocalNetworkAddress(
@@ -45,14 +48,17 @@ class LocalNetworkAddressMonitor(
         val cm = appContext.getSystemService(ConnectivityManager::class.java)
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
+                launch(Dispatchers.IO) { runCatching { AlpineDnsSync.sync(appContext) } }
                 trySend(readSystemAddresses())
             }
 
             override fun onLost(network: Network) {
+                launch(Dispatchers.IO) { runCatching { AlpineDnsSync.sync(appContext) } }
                 trySend(readSystemAddresses())
             }
 
             override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+                launch(Dispatchers.IO) { runCatching { AlpineDnsSync.sync(appContext) } }
                 trySend(readSystemAddresses())
             }
         }
@@ -97,6 +103,7 @@ class LocalNetworkAddressMonitor(
         private val HOTSPOT_PREFIXES = listOf("ap", "swlan", "softap")
         private val WIFI_PREFIXES = listOf("wlan")
         private val USB_ETHERNET_PREFIXES = listOf("rndis", "eth")
+        private val VPN_TUN_PREFIXES = listOf("tun", "tap", "tailscale", "wg", "ppp")
 
         fun isExcludedInterface(interfaceName: String): Boolean {
             val lower = interfaceName.trim().lowercase()
@@ -109,6 +116,7 @@ class LocalNetworkAddressMonitor(
                 HOTSPOT_PREFIXES.any { lower.startsWith(it) } -> NetworkAddressType.HOTSPOT
                 WIFI_PREFIXES.any { lower.startsWith(it) } -> NetworkAddressType.WIFI_OR_HOTSPOT
                 USB_ETHERNET_PREFIXES.any { lower.startsWith(it) } -> NetworkAddressType.USB_ETHERNET
+                VPN_TUN_PREFIXES.any { lower.startsWith(it) } -> NetworkAddressType.VPN_TUN
                 else -> NetworkAddressType.OTHER
             }
         }

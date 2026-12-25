@@ -18,6 +18,7 @@ local.properties
 *.jks
 *.keystore
 keystore.properties
+*_key.txt
 
 # Android Studio local settings
 .idea/

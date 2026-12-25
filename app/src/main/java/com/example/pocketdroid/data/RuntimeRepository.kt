@@ -77,12 +77,17 @@ class RuntimeRepository(
     }
 
     suspend fun installAlpine(forceReinstall: Boolean = false): Result<String> {
-        return installer.install(forceReinstall = forceReinstall)
+        val result = installer.install(forceReinstall = forceReinstall)
+        if (result.isSuccess) {
+            modulesRepository.invalidateInstalledCache()
+        }
+        return result
     }
 
     suspend fun installRuntimeBundle(forceReinstall: Boolean = false): Result<RuntimeBundleManifest> {
         val result = bundleInstaller.install(forceReinstall = forceReinstall)
         if (result.isSuccess) {
+            modulesRepository.invalidateInstalledCache()
             modulesRepository.refreshModules()
         }
         return result
@@ -433,6 +438,8 @@ class RuntimeRepository(
             TarGzExtractor.extract(
                 archiveFile = session.tempArchive,
                 targetDir = stagingRoot,
+                maxEntries = TarGzExtractor.BACKUP_MAX_ENTRIES,
+                maxTotalBytes = TarGzExtractor.BACKUP_MAX_TOTAL_BYTES,
             )
 
             // Reject any restored top-level artifacts outside declared app workspace roots.
@@ -520,6 +527,7 @@ class RuntimeRepository(
                 }
             }
 
+            modulesRepository.invalidateInstalledCache()
             modulesRepository.refreshModules()
             LogStore.append(
                 TAG,

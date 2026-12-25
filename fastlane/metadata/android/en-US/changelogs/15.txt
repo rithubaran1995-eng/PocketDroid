@@ -1,0 +1,6 @@
+Release v1.0.14:
+- Added persistent PID orphan reaper so leftover processes from Android OOM/Phantom Process kills are safely cleaned up on restart (verifying both start-time ticks and command line so recycled PIDs are never touched).
+- Hardened PRoot & Alpine runtime with a dedicated private /dev/shm mount, crash-proof stream readers on timeout, atomic skip-if-unchanged /etc/resolv.conf + /etc/hosts sync on network changes, and isolated LD_LIBRARY_PATH.
+- Improved tunnel reliability: Cloudflare Tunnel now uses --protocol http2 for Android 15 / mobile CGNAT stability, Tailscale stops immediately on Android SELinux netlinkrib blocks instead of retry-looping, and Dashboard LAN QR prioritizes Wi-Fi/hotspot/Ethernet over VPN/TUN interfaces.
+- Strengthened security & data safety: zip-bomb and low-storage bounds in archive extraction (including SELinux hardlink-copy accounting), automatic secret redaction in logs, and typed "delete" confirmation for critical /root and n8n folders.
+- Reduced background battery usage by limiting Apps tab polling strictly to while the screen is visible, caching installed module checks, and sorting Running/Installed apps first.

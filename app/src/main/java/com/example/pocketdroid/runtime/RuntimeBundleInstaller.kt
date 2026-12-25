@@ -249,6 +249,8 @@ class RuntimeBundleInstaller(
                 archiveFile = targetArchive,
                 targetDir = stagingDir,
                 progressInterval = EXTRACT_PROGRESS_INTERVAL,
+                maxEntries = TarGzExtractor.DEFAULT_MAX_ENTRIES,
+                maxTotalBytes = TarGzExtractor.DEFAULT_MAX_TOTAL_BYTES,
                 onProgress = { count ->
                     _state.value = BundleInstallState.Extracting(count)
                 },

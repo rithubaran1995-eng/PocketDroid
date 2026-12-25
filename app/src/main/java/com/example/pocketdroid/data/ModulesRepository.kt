@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 
 data class ModuleInfo(
     val id: String,
@@ -75,17 +76,31 @@ class ModulesRepository(
     private val _installProgress = MutableStateFlow<Map<String, ModuleInstallProgress>>(emptyMap())
     val installProgress: StateFlow<Map<String, ModuleInstallProgress>> = _installProgress.asStateFlow()
 
+    private val installedCache = ConcurrentHashMap<String, Boolean>()
+
+    fun invalidateInstalledCache(moduleId: String? = null) {
+        if (moduleId == null) {
+            installedCache.clear()
+        } else {
+            installedCache.remove(moduleId)
+        }
+    }
+
     suspend fun refreshModules(): List<ModuleInfo> = withContext(Dispatchers.IO) {
         val waitingMap = SupervisorService.waitingReasons.value
         val snapshot = ModuleRegistry.modules.map { module ->
             val waiting = waitingMap[module.id]
+            val installed = installedCache[module.id] ?: module.isInstalled().also { value ->
+                // Cache only positive results so fresh Guided Setup never sticks on a stale false.
+                if (value) installedCache[module.id] = true
+            }
             ModuleInfo(
                 id = module.id,
                 displayName = module.displayName,
                 port = module.port,
                 enabled = ModuleRegistry.isEnabled(module.id),
                 status = module.status(),
-                isInstalled = module.isInstalled(),
+                isInstalled = installed,
                 canOpen = module.canOpenInBrowser(),
                 publicUrl = module.publicUrl,
                 authUrl = module.authUrl,
@@ -95,8 +110,9 @@ class ModulesRepository(
                 typicalCpuLabel = module.typicalCpuLabel,
             )
         }
-        _modules.value = snapshot
-        snapshot
+        val sorted = sortModules(snapshot)
+        _modules.value = sorted
+        sorted
     }
 
     suspend fun setModuleEnabled(moduleId: String, enabled: Boolean) {
@@ -244,6 +260,7 @@ class ModulesRepository(
                 }
             }
             module.install()
+            invalidateInstalledCache(moduleId)
             val status = module.status()
             refreshModules()
             if (status == ModuleStatus.FAILED || status == ModuleStatus.ERROR) {
@@ -252,6 +269,7 @@ class ModulesRepository(
                 Result.success(Unit)
             }
         } catch (e: Exception) {
+            invalidateInstalledCache(moduleId)
             refreshModules()
             Result.failure(e)
         } finally {
@@ -272,6 +290,17 @@ class ModulesRepository(
     companion object {
         private const val PROGRESS_SAMPLE_MS = 1_000L
         private const val DOWNLOAD_ACTIVE_BYTES_PER_SEC = 16.0 * 1024.0
+
+        internal fun sortModules(list: List<ModuleInfo>): List<ModuleInfo> {
+            return list.sortedBy { module ->
+                when {
+                    module.status == ModuleStatus.RUNNING -> 0
+                    module.status == ModuleStatus.STARTING || module.status == ModuleStatus.INSTALLING -> 1
+                    module.isInstalled -> 2
+                    else -> 3
+                }
+            }
+        }
 
         private fun defaultPhaseLabel(moduleId: String): String = when (moduleId) {
             N8nModule.MODULE_ID -> "Preparing Node.js…"

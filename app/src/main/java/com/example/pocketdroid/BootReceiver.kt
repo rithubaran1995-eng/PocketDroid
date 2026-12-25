@@ -11,7 +11,7 @@ import androidx.core.content.ContextCompat
 class BootReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
+        if (!isBootCompletedAction(intent.action)) return
 
         val prefs = AppPreferences(context)
         if (!prefs.startOnBoot) {
@@ -34,6 +34,10 @@ class BootReceiver : BroadcastReceiver() {
 
     companion object {
         private const val TAG = "BootReceiver"
+
+        internal fun isBootCompletedAction(action: String?): Boolean {
+            return action == Intent.ACTION_BOOT_COMPLETED
+        }
 
         fun isDeviceCharging(context: Context): Boolean {
             val batteryStatus = context.registerReceiver(

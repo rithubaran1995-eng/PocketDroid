@@ -246,4 +246,21 @@ class RootfsFileManagerTest {
         n8nRunning = false
         assertTrue(manager.writeTextFile("/root/.n8n/.n8n/config", "{\"ok\":true}").isSuccess)
     }
+
+    @Test
+    fun isCriticalDeletePathProtectsRootAndN8nDataWhileAllowingNormalFiles() {
+        assertTrue(RootfsFileManager.isCriticalDeletePath("/root"))
+        assertTrue(RootfsFileManager.isCriticalDeletePath("/root/"))
+        assertTrue(RootfsFileManager.isCriticalDeletePath("/root/.n8n"))
+        assertTrue(RootfsFileManager.isCriticalDeletePath("/root/.n8n-files"))
+        assertTrue(RootfsFileManager.isCriticalDeletePath("/root/.n8n/.n8n"))
+        assertTrue(RootfsFileManager.isCriticalDeletePath("/root/.n8n/.n8n/config"))
+        assertTrue(RootfsFileManager.isCriticalDeletePath("/root/.n8n/.n8n/database.sqlite"))
+        assertTrue(RootfsFileManager.isCriticalDeletePath("/root/.n8n/.n8n/database.sqlite-wal"))
+        assertTrue(RootfsFileManager.isCriticalDeletePath("/root/.n8n/.n8n/database.sqlite-shm"))
+
+        assertFalse(RootfsFileManager.isCriticalDeletePath("/root/.n8n-files/report.csv"))
+        assertFalse(RootfsFileManager.isCriticalDeletePath("/tmp/scratch.txt"))
+        assertFalse(RootfsFileManager.isCriticalDeletePath("/root/notes.md"))
+    }
 }

@@ -156,7 +156,11 @@ class SshTunnelModule : Module {
                 workDir = "/root",
                 onOutputLine = { line -> handleOutputLine(line) },
             )
-            ProcessManager.register(id = id, process = process)
+            ProcessManager.register(
+                id = id,
+                process = process,
+                cmdlineSignature = "ssh",
+            )
         } catch (e: Exception) {
             val message = e.message ?: e::class.java.simpleName
             lastError = message

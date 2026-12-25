@@ -77,6 +77,9 @@ class TailscaleModule : Module {
     @Volatile
     private var failedReason: String? = null
 
+    @Volatile
+    private var nonRetryableFailure: Boolean = false
+
     private val installing = AtomicBoolean(false)
 
     override fun init(context: Context) {
@@ -161,6 +164,7 @@ class TailscaleModule : Module {
 
         lastError = null
         failedReason = null
+        nonRetryableFailure = false
         tailscaleIpv4 = null
         magicDnsHost = null
         loginUrl = null
@@ -210,7 +214,11 @@ class TailscaleModule : Module {
                 workDir = "/root",
                 onOutputLine = { line -> handleOutputLine(line) },
             )
-            ProcessManager.register(id = id, process = process)
+            ProcessManager.register(
+                id = id,
+                process = process,
+                cmdlineSignature = "tailscaled",
+            )
         } catch (e: Exception) {
             if (authKeyFile.exists()) authKeyFile.delete()
             val message = e.message ?: e::class.java.simpleName
@@ -260,7 +268,10 @@ class TailscaleModule : Module {
     override fun clearFailed() {
         failedReason = null
         lastError = null
+        nonRetryableFailure = false
     }
+
+    override fun isFailureFatal(): Boolean = nonRetryableFailure
 
     override fun status(): ModuleStatus {
         return when {
@@ -304,9 +315,15 @@ class TailscaleModule : Module {
                 }
             },
         )
-        val finished = process.waitFor(STATUS_TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS)
+        val finished = try {
+            process.waitFor(STATUS_TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            runCatching { process.destroyForcibly() }
+            false
+        }
         if (!finished) {
-            process.destroyForcibly()
+            runCatching { process.destroyForcibly() }
             return@withContext RouteCheckResult(
                 kind = RouteCheckKind.CONNECTION_FAILED,
                 summary = "Timed out reading Tailscale status",
@@ -349,6 +366,14 @@ class TailscaleModule : Module {
         val redacted = redactSecrets(line)
         if (redacted.isNotBlank() && redacted != line) {
             LogStore.append(TAG, redacted, LogStore.Level.DEBUG)
+        }
+        if (isNetlinkPermissionDenied(line) && !nonRetryableFailure) {
+            nonRetryableFailure = true
+            val msg = "Android SELinux blocked stock tailscaled netlink access (netlinkrib: permission denied). Use Cloudflare Link or Instant Web Link instead."
+            failedReason = msg
+            lastError = msg
+            LogStore.append(TAG, msg, LogStore.Level.ERROR)
+            return
         }
         if (tailscaleIpv4 == null) {
             val url = parseLoginUrl(line)
@@ -498,6 +523,11 @@ class TailscaleModule : Module {
             } catch (e: Exception) {
                 false to "Invalid Tailscale status JSON (${e::class.java.simpleName})"
             }
+        }
+
+        internal fun isNetlinkPermissionDenied(line: String): Boolean {
+            return line.contains("netlinkrib: permission denied", ignoreCase = true) ||
+                line.contains("netmon.New: route ip+net: netlinkrib", ignoreCase = true)
         }
 
         internal fun redactSecrets(line: String): String {

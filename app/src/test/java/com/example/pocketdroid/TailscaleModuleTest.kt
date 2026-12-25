@@ -95,4 +95,11 @@ class TailscaleModuleTest {
         assertFalse(redacted.contains("SECRET123"))
         assertTrue(redacted.contains("[REDACTED]"))
     }
+
+    @Test
+    fun isNetlinkPermissionDeniedDetectsNonRetryableAndroidRestriction() {
+        assertTrue(TailscaleModule.isNetlinkPermissionDenied("netlinkrib: permission denied"))
+        assertTrue(TailscaleModule.isNetlinkPermissionDenied("netmon.New: route ip+net: netlinkrib: permission denied"))
+        assertFalse(TailscaleModule.isNetlinkPermissionDenied("BackendState: Running"))
+    }
 }

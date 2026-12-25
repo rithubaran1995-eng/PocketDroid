@@ -2,6 +2,7 @@ package com.example.pocketdroid
 
 import com.example.pocketdroid.data.BackupSchedule
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -50,5 +51,13 @@ class SupervisorDependencyTest {
         assertEquals(BackupSchedule.OFF, BackupSchedule.fromStorageValue("unknown"))
         assertEquals(BackupSchedule.DAILY, BackupSchedule.fromStorageValue("daily"))
         assertEquals(BackupSchedule.WEEKLY, BackupSchedule.fromStorageValue("WEEKLY"))
+    }
+
+    @Test
+    fun shouldReconcileModuleLimitsToToggledModuleWhenSpecified() {
+        assertTrue(SupervisorService.shouldReconcileModule("n8n", onlyModuleId = null))
+        assertTrue(SupervisorService.shouldReconcileModule("cloudflared", onlyModuleId = null))
+        assertTrue(SupervisorService.shouldReconcileModule("cloudflared", onlyModuleId = "cloudflared"))
+        assertFalse(SupervisorService.shouldReconcileModule("n8n", onlyModuleId = "cloudflared"))
     }
 }

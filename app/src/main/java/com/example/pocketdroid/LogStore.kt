@@ -25,6 +25,14 @@ object LogStore {
 
     const val MAX_ENTRIES = 1000
 
+    private val TSKEY_REGEX = Regex("""tskey-[A-Za-z0-9_-]+""")
+    private val TOKEN_QUERY_REGEX = Regex("""(token=)[^&\s"']+""", RegexOption.IGNORE_CASE)
+    private val BEARER_REGEX = Regex("""(Authorization:\s*Bearer\s+)\S+""", RegexOption.IGNORE_CASE)
+    private val AUTH_KEY_FLAG_REGEX = Regex("""(--auth-?key[=\s]+)\S+""", RegexOption.IGNORE_CASE)
+    private val TOKEN_FLAG_REGEX = Regex("""(--token[=\s]+)\S+""", RegexOption.IGNORE_CASE)
+    private val ENCRYPTION_KEY_JSON_REGEX = Regex("""("encryptionKey"\s*:\s*)"[^"]*"""")
+    private val JWT_TOKEN_REGEX = Regex("""eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.?[A-Za-z0-9_-]*""")
+
     @Volatile
     private var fileLogger: RotatingFileLogger? = null
 
@@ -45,21 +53,34 @@ object LogStore {
         fileLogger?.flush()
     }
 
+    fun redactSensitiveText(message: String): String {
+        if (message.isEmpty()) return message
+        return message
+            .replace(TSKEY_REGEX, "[REDACTED]")
+            .replace(TOKEN_QUERY_REGEX, "$1[REDACTED]")
+            .replace(BEARER_REGEX, "$1[REDACTED]")
+            .replace(AUTH_KEY_FLAG_REGEX, "$1[REDACTED]")
+            .replace(TOKEN_FLAG_REGEX, "$1[REDACTED]")
+            .replace(ENCRYPTION_KEY_JSON_REGEX, "$1\"[REDACTED]\"")
+            .replace(JWT_TOKEN_REGEX, "[REDACTED]")
+    }
+
     fun append(
         tag: String,
         message: String,
         level: Level = Level.INFO,
         timestampMs: Long = System.currentTimeMillis(),
     ) {
+        val safeMessage = redactSensitiveText(message)
         val snapshot = synchronized(lock) {
             if (buffer.size >= MAX_ENTRIES) {
                 buffer.removeFirst()
             }
-            buffer.addLast(LogEntry(timestampMs, tag, level, message))
+            buffer.addLast(LogEntry(timestampMs, tag, level, safeMessage))
             buffer.toList()
         }
         _entries.value = snapshot
-        fileLogger?.enqueue(timestampMs, tag, level, message)
+        fileLogger?.enqueue(timestampMs, tag, level, safeMessage)
     }
 
     fun clear() {
