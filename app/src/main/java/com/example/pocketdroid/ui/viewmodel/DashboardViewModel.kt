@@ -20,7 +20,8 @@ import com.example.pocketdroid.data.SystemMonitor
 import com.example.pocketdroid.runtime.AlpineInstaller
 import com.example.pocketdroid.runtime.BundleFallbackException
 import com.example.pocketdroid.runtime.BundleInstallState
-import com.example.pocketdroid.runtime.ChunkedDownloader
+import com.example.pocketdroid.runtime.DownloadProgressSnapshot
+import com.example.pocketdroid.runtime.DownloadProgressTracker
 import com.example.pocketdroid.runtime.InsufficientStorageException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,9 +37,19 @@ sealed interface GuidedSetupState {
     data class PreparingSystem(
         val stepLabel: String = "Step 1 of 2: Preparing system…",
         val progressPercent: Int = -1,
+        val downloadedBytes: Long = 0L,
+        val totalBytes: Long = -1L,
+        val bytesPerSecond: Double = 0.0,
+        val etaSeconds: Long? = null,
+        val phaseDetail: String? = null,
     ) : GuidedSetupState
     data class InstallingN8n(
         val stepLabel: String = "Step 2 of 2: Installing n8n…",
+        val progressPercent: Int = -1,
+        val bytesPerSecond: Double = 0.0,
+        val etaSeconds: Long? = null,
+        val elapsedSeconds: Long = 0L,
+        val phaseDetail: String? = null,
     ) : GuidedSetupState
     data object Completed : GuidedSetupState
     data class Failed(
@@ -144,9 +155,36 @@ class DashboardViewModel(
                         !current.isBundleBusy &&
                         current.guidedSetupState is GuidedSetupState.PreparingSystem
                     ) {
-                        val progress = (alpineState as? AlpineInstaller.InstallState.Downloading)
-                            ?.progressPercent ?: -1
-                        GuidedSetupState.PreparingSystem(progressPercent = progress)
+                        when (alpineState) {
+                            is AlpineInstaller.InstallState.Downloading -> {
+                                val snap = DownloadProgressSnapshot(
+                                    downloadedBytes = alpineState.downloadedBytes,
+                                    totalBytes = alpineState.totalBytes,
+                                    progressPercent = alpineState.progressPercent,
+                                    bytesPerSecond = alpineState.bytesPerSecond,
+                                    etaSeconds = alpineState.etaSeconds,
+                                )
+                                GuidedSetupState.PreparingSystem(
+                                    stepLabel = "Step 1 of 2: Downloading system…",
+                                    progressPercent = alpineState.progressPercent,
+                                    downloadedBytes = alpineState.downloadedBytes,
+                                    totalBytes = alpineState.totalBytes,
+                                    bytesPerSecond = alpineState.bytesPerSecond,
+                                    etaSeconds = alpineState.etaSeconds,
+                                    phaseDetail = DownloadProgressTracker.formatSummary(snap),
+                                )
+                            }
+                            AlpineInstaller.InstallState.Verifying ->
+                                GuidedSetupState.PreparingSystem(
+                                    stepLabel = "Step 1 of 2: Verifying download…",
+                                )
+                            is AlpineInstaller.InstallState.Extracting ->
+                                GuidedSetupState.PreparingSystem(
+                                    stepLabel = "Step 1 of 2: Unpacking system…",
+                                    phaseDetail = "${String.format(Locale.US, "%,d", alpineState.entriesExtracted)} files unpacked",
+                                )
+                            else -> GuidedSetupState.PreparingSystem()
+                        }
                     } else {
                         current.guidedSetupState
                     }
@@ -165,28 +203,21 @@ class DashboardViewModel(
                                     progressPercent = -1,
                                 )
                             is BundleInstallState.Downloading -> {
-                                val dlMb = bundleState.downloadedBytes / (1024L * 1024L)
-                                val totalMb = (bundleState.totalBytes / (1024L * 1024L)).coerceAtLeast(1L)
-                                val speedText = ChunkedDownloader.formatSpeed(bundleState.bytesPerSecond)
-                                val etaText = ChunkedDownloader.formatEta(bundleState.etaSeconds)
-                                val extras = listOfNotNull(
-                                    speedText.takeIf { it.isNotEmpty() },
-                                    etaText.takeIf { it.isNotEmpty() },
-                                ).joinToString(" • ")
-                                val label = buildString {
-                                    append("Step 1 of 2: Downloading (")
-                                    append("$dlMb MB / $totalMb MB")
-                                    if (bundleState.progressPercent in 0..100) {
-                                        append(" • ${bundleState.progressPercent}%")
-                                    }
-                                    if (extras.isNotEmpty()) {
-                                        append(" • $extras")
-                                    }
-                                    append(")")
-                                }
-                                GuidedSetupState.PreparingSystem(
-                                    stepLabel = label,
+                                val snap = DownloadProgressSnapshot(
+                                    downloadedBytes = bundleState.downloadedBytes,
+                                    totalBytes = bundleState.totalBytes,
                                     progressPercent = bundleState.progressPercent,
+                                    bytesPerSecond = bundleState.bytesPerSecond,
+                                    etaSeconds = bundleState.etaSeconds,
+                                )
+                                GuidedSetupState.PreparingSystem(
+                                    stepLabel = "Step 1 of 2: Downloading server bundle…",
+                                    progressPercent = bundleState.progressPercent,
+                                    downloadedBytes = bundleState.downloadedBytes,
+                                    totalBytes = bundleState.totalBytes,
+                                    bytesPerSecond = bundleState.bytesPerSecond,
+                                    etaSeconds = bundleState.etaSeconds,
+                                    phaseDetail = DownloadProgressTracker.formatSummary(snap),
                                 )
                             }
                             BundleInstallState.Verifying ->
@@ -197,7 +228,8 @@ class DashboardViewModel(
                             is BundleInstallState.Extracting -> {
                                 val countText = String.format(Locale.US, "%,d", bundleState.entriesExtracted)
                                 GuidedSetupState.InstallingN8n(
-                                    stepLabel = "Step 2 of 2: Unpacking server files ($countText files unpacked…)",
+                                    stepLabel = "Step 2 of 2: Unpacking server files…",
+                                    phaseDetail = "$countText files unpacked…",
                                 )
                             }
                             BundleInstallState.Finalizing ->
@@ -210,6 +242,33 @@ class DashboardViewModel(
                         current.guidedSetupState
                     }
                     current.copy(bundleState = bundleState, guidedSetupState = updatedSetup)
+                }
+            }
+        }
+        viewModelScope.launch {
+            modulesRepository.installProgress.collect { progressMap ->
+                val n8nProg = progressMap[N8nModule.MODULE_ID] ?: return@collect
+                _uiState.update { current ->
+                    if (!current.isBundleBusy && current.guidedSetupState is GuidedSetupState.InstallingN8n) {
+                        val elapsed = DownloadProgressTracker.formatElapsed(n8nProg.elapsedSeconds)
+                        val detail = if (n8nProg.bytesPerSecond >= 16.0 * 1024.0) {
+                            "${n8nProg.phaseLabel} • ${DownloadProgressTracker.formatSpeed(n8nProg.bytesPerSecond)} • $elapsed"
+                        } else {
+                            "${n8nProg.phaseLabel} • $elapsed"
+                        }
+                        current.copy(
+                            guidedSetupState = GuidedSetupState.InstallingN8n(
+                                stepLabel = "Step 2 of 2: Installing n8n…",
+                                progressPercent = n8nProg.progressPercent,
+                                bytesPerSecond = n8nProg.bytesPerSecond,
+                                etaSeconds = n8nProg.etaSeconds,
+                                elapsedSeconds = n8nProg.elapsedSeconds,
+                                phaseDetail = detail,
+                            ),
+                        )
+                    } else {
+                        current
+                    }
                 }
             }
         }

@@ -83,6 +83,8 @@ class RuntimeBundleInstaller(
         StatFs(target.absolutePath).availableBytes
     },
 ) {
+    private val appContext = context.applicationContext
+    private val networkGuard = InstallNetworkGuard(appContext)
     private val isInstalling = AtomicBoolean(false)
     private val _state = MutableStateFlow<BundleInstallState>(BundleInstallState.Idle)
     val state: StateFlow<BundleInstallState> = _state.asStateFlow()
@@ -178,24 +180,24 @@ class RuntimeBundleInstaller(
                 "Downloading runtime bundle ${manifest.archiveName} (${manifest.archiveSizeBytes / (1024L * 1024L)} MB, ${ChunkedDownloader.DEFAULT_PARALLELISM} parallel streams)",
                 LogStore.Level.INFO,
             )
-            ChunkedDownloader().download(
-                urlString = archiveUrl,
-                outputFile = targetArchive,
-                chunkDir = targetChunkDir,
-                fallbackTotalBytes = manifest.archiveSizeBytes,
-            ) { progress ->
-                val percent = if (progress.totalBytes > 0L) {
-                    ((progress.downloadedBytes * 100L) / progress.totalBytes).toInt().coerceIn(0, 100)
-                } else {
-                    -1
+            val tracker = DownloadProgressTracker()
+            networkGuard.withHighSpeedLocks("RuntimeBundleInstall") {
+                ChunkedDownloader().download(
+                    urlString = archiveUrl,
+                    outputFile = targetArchive,
+                    chunkDir = targetChunkDir,
+                    fallbackTotalBytes = manifest.archiveSizeBytes,
+                ) { progress ->
+                    val snapshot = tracker.update(progress.downloadedBytes, progress.totalBytes)
+                        ?: return@download
+                    _state.value = BundleInstallState.Downloading(
+                        progressPercent = snapshot.progressPercent,
+                        downloadedBytes = snapshot.downloadedBytes,
+                        totalBytes = snapshot.totalBytes,
+                        bytesPerSecond = snapshot.bytesPerSecond,
+                        etaSeconds = snapshot.etaSeconds,
+                    )
                 }
-                _state.value = BundleInstallState.Downloading(
-                    progressPercent = percent,
-                    downloadedBytes = progress.downloadedBytes,
-                    totalBytes = progress.totalBytes,
-                    bytesPerSecond = progress.bytesPerSecond,
-                    etaSeconds = progress.etaSeconds,
-                )
             }
 
             _state.value = BundleInstallState.Verifying

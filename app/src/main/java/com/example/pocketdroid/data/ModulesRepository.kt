@@ -1,14 +1,22 @@
 package com.example.pocketdroid.data
 
+import android.net.TrafficStats
+import android.os.Process
 import com.example.pocketdroid.AppPreferences
+import com.example.pocketdroid.LogStore
 import com.example.pocketdroid.ModuleRegistry
 import com.example.pocketdroid.ModuleStatus
 import com.example.pocketdroid.N8nModule
 import com.example.pocketdroid.SshTunnelModule
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 data class ModuleInfo(
@@ -21,6 +29,15 @@ data class ModuleInfo(
     val canOpen: Boolean = status == ModuleStatus.RUNNING,
     val publicUrl: String? = null,
     val statusDetail: String? = null,
+)
+
+data class ModuleInstallProgress(
+    val moduleId: String,
+    val phaseLabel: String,
+    val bytesPerSecond: Double = 0.0,
+    val elapsedSeconds: Long = 0L,
+    val progressPercent: Int = -1,
+    val etaSeconds: Long? = null,
 )
 
 data class CloudflareTunnelConfig(
@@ -39,6 +56,9 @@ class ModulesRepository(
 ) {
     private val _modules = MutableStateFlow<List<ModuleInfo>>(emptyList())
     val modules: StateFlow<List<ModuleInfo>> = _modules.asStateFlow()
+
+    private val _installProgress = MutableStateFlow<Map<String, ModuleInstallProgress>>(emptyMap())
+    val installProgress: StateFlow<Map<String, ModuleInstallProgress>> = _installProgress.asStateFlow()
 
     suspend fun refreshModules(): List<ModuleInfo> = withContext(Dispatchers.IO) {
         val snapshot = ModuleRegistry.modules.map { module ->
@@ -112,7 +132,58 @@ class ModulesRepository(
     suspend fun installModule(moduleId: String): Result<Unit> = withContext(Dispatchers.IO) {
         val module = ModuleRegistry.findById(moduleId)
             ?: return@withContext Result.failure(IllegalArgumentException("Unknown module: $moduleId"))
+        val startedAtMs = System.nanoTime() / 1_000_000L
+        var monitorJob: Job? = null
+        _installProgress.update { current ->
+            current + (
+                moduleId to ModuleInstallProgress(
+                    moduleId = moduleId,
+                    phaseLabel = defaultPhaseLabel(moduleId),
+                )
+            )
+        }
         try {
+            monitorJob = launch(Dispatchers.IO) {
+                var prevRxBytes = readUidRxBytes()
+                var prevSampleMs = startedAtMs
+                var emaSpeed = 0.0
+                var sawDownloadTraffic = false
+                var currentPhase = defaultPhaseLabel(moduleId)
+                while (isActive) {
+                    delay(PROGRESS_SAMPLE_MS)
+                    val nowMs = System.nanoTime() / 1_000_000L
+                    val elapsedSec = ((nowMs - startedAtMs) / 1_000L).coerceAtLeast(0L)
+                    val currRxBytes = readUidRxBytes()
+                    val dtMs = (nowMs - prevSampleMs).coerceAtLeast(1L)
+                    if (currRxBytes != null && prevRxBytes != null && currRxBytes >= prevRxBytes) {
+                        val instant = (currRxBytes - prevRxBytes).toDouble() / (dtMs.toDouble() / 1000.0)
+                        emaSpeed = if (emaSpeed <= 0.0) instant else 0.3 * instant + 0.7 * emaSpeed
+                        if (emaSpeed >= DOWNLOAD_ACTIVE_BYTES_PER_SEC) {
+                            sawDownloadTraffic = true
+                        }
+                    }
+                    prevRxBytes = currRxBytes
+                    prevSampleMs = nowMs
+
+                    currentPhase = detectInstallPhase(
+                        moduleId = moduleId,
+                        latestLogMessage = LogStore.entries.value.lastOrNull()?.message,
+                        bytesPerSecond = emaSpeed,
+                        sawDownloadTraffic = sawDownloadTraffic,
+                        previousPhase = currentPhase,
+                    )
+                    _installProgress.update { current ->
+                        current + (
+                            moduleId to ModuleInstallProgress(
+                                moduleId = moduleId,
+                                phaseLabel = currentPhase,
+                                bytesPerSecond = emaSpeed,
+                                elapsedSeconds = elapsedSec,
+                            )
+                        )
+                    }
+                }
+            }
             module.install()
             val status = module.status()
             refreshModules()
@@ -124,6 +195,62 @@ class ModulesRepository(
         } catch (e: Exception) {
             refreshModules()
             Result.failure(e)
+        } finally {
+            monitorJob?.cancel()
+            _installProgress.update { it - moduleId }
+        }
+    }
+
+    private fun readUidRxBytes(): Long? {
+        return try {
+            val raw = TrafficStats.getUidRxBytes(Process.myUid())
+            if (raw == TrafficStats.UNSUPPORTED.toLong() || raw < 0L) null else raw
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    companion object {
+        private const val PROGRESS_SAMPLE_MS = 1_000L
+        private const val DOWNLOAD_ACTIVE_BYTES_PER_SEC = 16.0 * 1024.0
+
+        private fun defaultPhaseLabel(moduleId: String): String = when (moduleId) {
+            N8nModule.MODULE_ID -> "Preparing Node.js…"
+            else -> "Installing…"
+        }
+
+        internal fun detectInstallPhase(
+            moduleId: String,
+            latestLogMessage: String?,
+            bytesPerSecond: Double,
+            sawDownloadTraffic: Boolean,
+            previousPhase: String,
+        ): String {
+            if (moduleId == N8nModule.MODULE_ID) {
+                val msg = latestLogMessage.orEmpty()
+                return when {
+                    msg.contains("npm install", ignoreCase = true) ||
+                        msg.contains("registry.npmjs.org", ignoreCase = true) ||
+                        msg.contains("Still installing n8n", ignoreCase = true) ->
+                        if (sawDownloadTraffic && bytesPerSecond < DOWNLOAD_ACTIVE_BYTES_PER_SEC) {
+                            "Unpacking packages…"
+                        } else {
+                            "Downloading n8n packages…"
+                        }
+                    msg.contains("apk fetch", ignoreCase = true) ||
+                        msg.contains("apk update", ignoreCase = true) ||
+                        msg.contains("Still preparing Node.js", ignoreCase = true) ->
+                        "Downloading Node.js…"
+                    msg.contains("apk add", ignoreCase = true) -> "Unpacking Node.js…"
+                    sawDownloadTraffic && bytesPerSecond < DOWNLOAD_ACTIVE_BYTES_PER_SEC -> "Unpacking packages…"
+                    else -> previousPhase
+                }
+            }
+            return if (sawDownloadTraffic && bytesPerSecond < DOWNLOAD_ACTIVE_BYTES_PER_SEC) {
+                "Unpacking packages…"
+            } else {
+                previousPhase
+            }
         }
     }
 }

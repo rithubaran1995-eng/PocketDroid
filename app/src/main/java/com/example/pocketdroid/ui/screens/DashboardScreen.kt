@@ -62,6 +62,8 @@ import com.example.pocketdroid.data.NetworkStats
 import com.example.pocketdroid.data.RamStats
 import com.example.pocketdroid.data.StorageStats
 import com.example.pocketdroid.runtime.AlpineInstaller
+import com.example.pocketdroid.runtime.DownloadProgressSnapshot
+import com.example.pocketdroid.runtime.DownloadProgressTracker
 import com.example.pocketdroid.ui.components.BadgeTone
 import com.example.pocketdroid.ui.components.BatteryMonitorCard
 import com.example.pocketdroid.ui.components.CpuMonitorCard
@@ -336,6 +338,24 @@ fun DashboardContent(
                         } else {
                             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                         }
+                        if (dlState != null) {
+                            val summary = DownloadProgressTracker.formatSummary(
+                                DownloadProgressSnapshot(
+                                    downloadedBytes = dlState.downloadedBytes,
+                                    totalBytes = dlState.totalBytes,
+                                    progressPercent = dlState.progressPercent,
+                                    bytesPerSecond = dlState.bytesPerSecond,
+                                    etaSeconds = dlState.etaSeconds,
+                                )
+                            )
+                            Text(
+                                text = summary,
+                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -539,6 +559,15 @@ private fun GuidedSetupCard(
                 } else {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
+                if (!setupState.phaseDetail.isNullOrBlank()) {
+                    Text(
+                        text = setupState.phaseDetail,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             is GuidedSetupState.InstallingN8n -> {
                 Text(
@@ -546,7 +575,23 @@ private fun GuidedSetupCard(
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary,
                 )
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                if (setupState.progressPercent in 0..100) {
+                    LinearProgressIndicator(
+                        progress = { setupState.progressPercent / 100f },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                if (!setupState.phaseDetail.isNullOrBlank()) {
+                    Text(
+                        text = setupState.phaseDetail,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             is GuidedSetupState.Failed -> {
                 Surface(
@@ -965,8 +1010,18 @@ private fun EverydayHomeSetupPreview() {
                 isLoading = false,
                 developerMode = false,
                 nativeBinariesReady = true,
-                alpineState = AlpineInstaller.InstallState.Downloading(42, 1024L, 2400L),
-                guidedSetupState = GuidedSetupState.PreparingSystem(progressPercent = 42),
+                alpineState = AlpineInstaller.InstallState.Downloading(
+                    progressPercent = 42,
+                    downloadedBytes = (81.9 * 1024 * 1024).toLong(),
+                    totalBytes = (195.0 * 1024 * 1024).toLong(),
+                    bytesPerSecond = 3.2 * 1024 * 1024,
+                    etaSeconds = 36L,
+                ),
+                guidedSetupState = GuidedSetupState.PreparingSystem(
+                    stepLabel = "Step 1 of 2: Downloading server bundle…",
+                    progressPercent = 42,
+                    phaseDetail = "81.9 MB / 195.0 MB • 3.2 MB/s • ~36s left",
+                ),
                 modules = listOf(
                     ModuleInfo("n8n", "n8n", 5678, enabled = true, status = ModuleStatus.NOT_INSTALLED, isInstalled = false),
                 ),

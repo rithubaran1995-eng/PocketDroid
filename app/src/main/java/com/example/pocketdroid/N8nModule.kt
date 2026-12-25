@@ -4,9 +4,14 @@ import android.content.Context
 import android.os.SystemClock
 import android.util.Log
 import com.example.pocketdroid.runtime.AlpineInstaller
+import com.example.pocketdroid.runtime.InstallNetworkGuard
 import com.example.pocketdroid.runtime.ProcessManager
 import com.example.pocketdroid.runtime.ProotExecutor
 import com.example.pocketdroid.runtime.RuntimePaths
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import java.io.File
 import java.net.HttpURLConnection
@@ -83,6 +88,9 @@ class N8nModule : Module {
     override val startupGraceMs: Long = STARTUP_GRACE_MS
 
     @Volatile
+    private var appContext: Context? = null
+
+    @Volatile
     private var paths: RuntimePaths? = null
 
     @Volatile
@@ -107,11 +115,12 @@ class N8nModule : Module {
     private val healthTracker = HealthCheckTracker()
 
     override fun init(context: Context) {
-        val appContext = context.applicationContext
-        val runtimePaths = RuntimePaths(appContext)
+        val ctx = context.applicationContext
+        appContext = ctx
+        val runtimePaths = RuntimePaths(ctx)
         paths = runtimePaths
-        executor = ProotExecutor(appContext, runtimePaths)
-        preferences = AppPreferences(appContext)
+        executor = ProotExecutor(ctx, runtimePaths)
+        preferences = AppPreferences(ctx)
     }
 
     override fun isInstalled(): Boolean {
@@ -138,37 +147,56 @@ class N8nModule : Module {
         lastError = null
         failedReason = null
         try {
-            LogStore.append(TAG, "Installing Node.js, npm, and n8n inside Alpine...", LogStore.Level.INFO)
-            val nodeExit = runBlocking {
-                proot.execBlocking(
-                    tag = TAG,
-                    shellCommand = buildInstallNodeCommand(),
-                    heartbeatIntervalMs = INSTALL_HEARTBEAT_INTERVAL_MS,
-                    heartbeatMessage = { sec -> "Still preparing Node.js/npm (${sec}s elapsed)…" },
+            val ctx = appContext
+            val runInstall: () -> Unit = {
+                LogStore.append(TAG, "Installing Node.js, npm, and n8n inside Alpine...", LogStore.Level.INFO)
+                val rankedMirrors = runBlocking { selectFastestAlpineMirrors() }
+                val primaryMirror = rankedMirrors.first()
+                val fallbackMirror = rankedMirrors.getOrElse(1) { FALLBACK_ALPINE_MIRROR_BASE }
+                LogStore.append(
+                    TAG,
+                    "Selected Alpine mirror: $primaryMirror (fallback: $fallbackMirror)",
+                    LogStore.Level.INFO,
                 )
-            }
-            if (nodeExit != 0) {
-                throw IllegalStateException("Failed to install Node.js/npm (exit $nodeExit)")
-            }
+                val nodeExit = runBlocking {
+                    proot.execBlocking(
+                        tag = TAG,
+                        shellCommand = buildInstallNodeCommand(
+                            primaryMirrorBase = primaryMirror,
+                            fallbackMirrorBase = fallbackMirror,
+                        ),
+                        heartbeatIntervalMs = INSTALL_HEARTBEAT_INTERVAL_MS,
+                        heartbeatMessage = { sec -> "Still preparing Node.js/npm (${sec}s elapsed)…" },
+                    )
+                }
+                if (nodeExit != 0) {
+                    throw IllegalStateException("Failed to install Node.js/npm (exit $nodeExit)")
+                }
 
-            val installEnv = mapOf("NODE_OPTIONS" to "--max-old-space-size=${prefs.nodeMaxOldSpaceMb}")
-            val n8nExit = runBlocking {
-                proot.execBlocking(
-                    tag = TAG,
-                    shellCommand = INSTALL_N8N_COMMAND,
-                    extraEnv = installEnv,
-                    heartbeatIntervalMs = INSTALL_HEARTBEAT_INTERVAL_MS,
-                    heartbeatMessage = { sec -> "Still installing n8n@${N8N_VERSION} (${sec}s elapsed)…" },
-                )
-            }
-            if (n8nExit != 0) {
-                throw IllegalStateException("Failed to install n8n via npm (exit $n8nExit)")
-            }
+                val installEnv = mapOf("NODE_OPTIONS" to buildNodeOptions(prefs.nodeMaxOldSpaceMb))
+                val n8nExit = runBlocking {
+                    proot.execBlocking(
+                        tag = TAG,
+                        shellCommand = INSTALL_N8N_COMMAND,
+                        extraEnv = installEnv,
+                        heartbeatIntervalMs = INSTALL_HEARTBEAT_INTERVAL_MS,
+                        heartbeatMessage = { sec -> "Still installing n8n@${N8N_VERSION} (${sec}s elapsed)…" },
+                    )
+                }
+                if (n8nExit != 0) {
+                    throw IllegalStateException("Failed to install n8n via npm (exit $n8nExit)")
+                }
 
-            val markerFile = File(runtimePaths.rootfsDir, N8N_MARKER_REL_PATH)
-            markerFile.parentFile?.mkdirs()
-            markerFile.writeText("installed")
-            LogStore.append(TAG, "n8n installation completed", LogStore.Level.INFO)
+                val markerFile = File(runtimePaths.rootfsDir, N8N_MARKER_REL_PATH)
+                markerFile.parentFile?.mkdirs()
+                markerFile.writeText("installed")
+                LogStore.append(TAG, "n8n installation completed", LogStore.Level.INFO)
+            }
+            if (ctx != null) {
+                InstallNetworkGuard(ctx).withHighSpeedLocksBlocking("N8nInstall", runInstall)
+            } else {
+                runInstall()
+            }
         } catch (e: Exception) {
             val message = e.message ?: e::class.java.simpleName
             lastError = message
@@ -343,13 +371,72 @@ class N8nModule : Module {
         const val NODE_COMPILE_CACHE_DIR = "/root/.n8n/.cache/v8-compile-cache"
         const val FALLBACK_ALPINE_MIRROR_BASE =
             "https://ftp.halifax.rwth-aachen.de/alpine/${AlpineInstaller.DEFAULT_ALPINE_BRANCH}"
+        val ALPINE_MIRROR_CANDIDATES: List<String> = listOf(
+            "https://dl-cdn.alpinelinux.org/alpine/${AlpineInstaller.DEFAULT_ALPINE_BRANCH}",
+            "https://ap.edge.kernel.org/alpine/${AlpineInstaller.DEFAULT_ALPINE_BRANCH}",
+            "https://mirror.jingk.ai/alpine/${AlpineInstaller.DEFAULT_ALPINE_BRANCH}",
+            FALLBACK_ALPINE_MIRROR_BASE,
+        )
+        const val MIRROR_PROBE_TIMEOUT_MS = 3_000
         internal const val INSTALL_N8N_COMMAND =
-            "npm install -g n8n@$N8N_VERSION --prefer-offline --no-audit --no-fund --loglevel=http --fetch-retries=5 --fetch-retry-mintimeout=5000 --fetch-retry-maxtimeout=30000 && npm cache clean --force"
+            "npm install -g n8n@$N8N_VERSION --omit=dev --prefer-offline --no-audit --no-fund --maxsockets=8 --loglevel=http --fetch-retries=5 --fetch-retry-mintimeout=3000 --fetch-retry-maxtimeout=20000 && npm cache clean --force"
         internal const val START_COMMAND =
             "mkdir -p /root/.n8n /root/.n8n-files /root/.n8n/.cache/v8-compile-cache && ([ -f /root/.n8n/.n8n/config ] && chmod 600 /root/.n8n/.n8n/config || true) && exec n8n start"
 
+        internal fun buildNodeOptions(maxOldSpaceMb: Int): String =
+            "--max-old-space-size=${maxOldSpaceMb.coerceAtLeast(256)} --dns-result-order=ipv4first --no-network-family-autoselection"
+
+        internal fun rankAlpineMirrors(
+            probeResults: List<Pair<String, Long?>>,
+            defaultOrder: List<String> = ALPINE_MIRROR_CANDIDATES,
+        ): List<String> {
+            val responding = probeResults
+                .filter { it.second != null && it.second!! >= 0L }
+                .sortedBy { it.second!! }
+                .map { it.first }
+                .distinct()
+            val remaining = defaultOrder.filter { it !in responding }
+            return (responding + remaining).ifEmpty { defaultOrder }
+        }
+
+        internal suspend fun selectFastestAlpineMirrors(
+            mirrors: List<String> = ALPINE_MIRROR_CANDIDATES,
+            timeoutMs: Int = MIRROR_PROBE_TIMEOUT_MS,
+        ): List<String> = coroutineScope {
+            val results = mirrors.map { baseUrl ->
+                async(Dispatchers.IO) {
+                    baseUrl to probeMirrorLatencyMs("$baseUrl/main/aarch64/APKINDEX.tar.gz", timeoutMs)
+                }
+            }.awaitAll()
+            rankAlpineMirrors(results, mirrors)
+        }
+
+        private fun probeMirrorLatencyMs(urlString: String, timeoutMs: Int): Long? {
+            var connection: HttpURLConnection? = null
+            return try {
+                val startedAt = System.nanoTime()
+                connection = (URL(urlString).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "HEAD"
+                    connectTimeout = timeoutMs
+                    readTimeout = timeoutMs
+                    instanceFollowRedirects = true
+                }
+                val code = connection.responseCode
+                if (code == HttpURLConnection.HTTP_OK) {
+                    ((System.nanoTime() - startedAt) / 1_000_000L).coerceAtLeast(0L)
+                } else {
+                    null
+                }
+            } catch (_: Exception) {
+                null
+            } finally {
+                connection?.disconnect()
+            }
+        }
+
         internal fun buildInstallNodeCommand(
             resolvConfContent: String = AlpineInstaller.RESOLV_CONF_CONTENT,
+            primaryMirrorBase: String = ALPINE_MIRROR_CANDIDATES.first(),
             fallbackMirrorBase: String = FALLBACK_ALPINE_MIRROR_BASE,
         ): String {
             val escapedResolv = resolvConfContent.replace("\n", "\\n")
@@ -358,7 +445,11 @@ class N8nModule : Module {
                   echo "Node.js and npm already installed; skipping apk step"
                   exit 0
                 fi
-                printf '$escapedResolv' > /etc/resolv.conf
+                [ -s /etc/resolv.conf ] || printf '$escapedResolv' > /etc/resolv.conf
+                printf '%s\n' \
+                  '$primaryMirrorBase/main' \
+                  '$primaryMirrorBase/community' \
+                  > /etc/apk/repositories
                 rm -rf /tmp/apk-dl && mkdir -p /tmp/apk-dl
                 if ! (apk update && apk fetch --recursive -o /tmp/apk-dl nodejs npm); then
                   echo "Primary Alpine mirror failed; switching to $fallbackMirrorBase"
@@ -456,7 +547,7 @@ class N8nModule : Module {
             put("N8N_USER_FOLDER", "/root/.n8n")
             put("N8N_RESTRICT_FILE_ACCESS_TO", "/root/.n8n-files")
             put("N8N_SECURE_COOKIE", "false")
-            put("NODE_OPTIONS", "--max-old-space-size=${maxOldSpaceMb.coerceAtLeast(256)}")
+            put("NODE_OPTIONS", buildNodeOptions(maxOldSpaceMb))
             put("NODE_COMPILE_CACHE", NODE_COMPILE_CACHE_DIR)
             put("DB_SQLITE_POOL_SIZE", "4")
             put("DB_SQLITE_VACUUM_ON_STARTUP", "false")

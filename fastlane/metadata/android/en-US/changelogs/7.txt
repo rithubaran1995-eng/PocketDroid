@@ -1,0 +1,5 @@
+Release v1.0.6:
+- Added live download speed (KB/s, MB/s), EMA-smoothed ETA, and install phase captions to Guided Setup and Apps install cards (with tabular numerals and zero layout jitter).
+- Added high-speed WakeLock + low-latency WifiLock guard (InstallNetworkGuard) during Alpine, bundle, and n8n installs so Android doesn't throttle transfers.
+- Added live Android IPv4 DNS sync into Alpine (/etc/resolv.conf, musl 3-nameserver cap) before every proot launch.
+- Added reusable 4x parallel FastDownloader (128 KB buffer, strict HTTP 206 fallback), fastest regional Alpine v3.23 mirror probing, Node 24 IPv4-first flags, and tuned npm install (--omit=dev, --maxsockets=8).

@@ -41,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
@@ -50,6 +51,8 @@ import com.example.pocketdroid.ModuleStatus
 import com.example.pocketdroid.N8nModule
 import com.example.pocketdroid.SshTunnelModule
 import com.example.pocketdroid.data.ModuleInfo
+import com.example.pocketdroid.data.ModuleInstallProgress
+import com.example.pocketdroid.runtime.DownloadProgressTracker
 import com.example.pocketdroid.ui.components.EmptyStateCard
 import com.example.pocketdroid.ui.components.ErrorBanner
 import com.example.pocketdroid.ui.components.LabeledSwitchRow
@@ -196,6 +199,7 @@ fun ModulesContent(
                 items(items = uiState.modules, key = { it.id }) { module ->
                     ModuleCard(
                         module = module,
+                        installProgress = uiState.installProgress[module.id],
                         developerMode = developerMode,
                         onToggleEnabled = { enabled -> onToggleEnabled(module.id, enabled) },
                         onInstall = { onInstallModule(module.id) },
@@ -350,6 +354,7 @@ fun ModulesContent(
 @Composable
 private fun ModuleCard(
     module: ModuleInfo,
+    installProgress: ModuleInstallProgress?,
     developerMode: Boolean,
     onToggleEnabled: (Boolean) -> Unit,
     onInstall: () -> Unit,
@@ -439,7 +444,30 @@ private fun ModuleCard(
         }
 
         if (module.status == ModuleStatus.INSTALLING) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            if (installProgress != null && installProgress.progressPercent in 0..100) {
+                LinearProgressIndicator(
+                    progress = { installProgress.progressPercent / 100f },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+            if (installProgress != null) {
+                val elapsed = DownloadProgressTracker.formatElapsed(installProgress.elapsedSeconds)
+                val caption = if (installProgress.bytesPerSecond >= 16.0 * 1024.0) {
+                    val speed = DownloadProgressTracker.formatSpeed(installProgress.bytesPerSecond)
+                    "${installProgress.phaseLabel} • $speed • $elapsed"
+                } else {
+                    "${installProgress.phaseLabel} • $elapsed"
+                }
+                Text(
+                    text = caption,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
 
         when (module.status) {
@@ -562,6 +590,37 @@ private fun ModulesPreview() {
                         enabled = false,
                         status = ModuleStatus.NOT_INSTALLED,
                         isInstalled = false,
+                    ),
+                ),
+            ),
+            developerMode = false,
+            onToggleEnabled = { _, _ -> },
+            onInstallModule = {},
+            onStartModule = {},
+            onRestartModule = {},
+            onStopModule = {},
+            onOpenN8n = {},
+            onDismissError = {},
+        )
+    }
+}
+
+@Preview(showBackground = true, widthDp = 360)
+@Composable
+private fun ModulesInstallingPreview() {
+    PocketDroidTheme(dynamicColor = false) {
+        ModulesContent(
+            uiState = ModulesUiState(
+                isLoading = false,
+                modules = listOf(
+                    ModuleInfo("n8n", "n8n", 5678, enabled = true, status = ModuleStatus.INSTALLING, isInstalled = false),
+                ),
+                installProgress = mapOf(
+                    "n8n" to ModuleInstallProgress(
+                        moduleId = "n8n",
+                        phaseLabel = "Downloading n8n packages…",
+                        bytesPerSecond = 1.8 * 1024 * 1024,
+                        elapsedSeconds = 80L,
                     ),
                 ),
             ),

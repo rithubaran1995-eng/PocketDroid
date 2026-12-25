@@ -6,6 +6,7 @@ import com.example.pocketdroid.CloudflareTunnelModule
 import com.example.pocketdroid.ModuleStatus
 import com.example.pocketdroid.SshTunnelModule
 import com.example.pocketdroid.data.ModuleInfo
+import com.example.pocketdroid.data.ModuleInstallProgress
 import com.example.pocketdroid.data.ModulesRepository
 import com.example.pocketdroid.data.SupervisorRepository
 import kotlinx.coroutines.delay
@@ -19,6 +20,7 @@ import kotlin.time.Duration.Companion.seconds
 data class ModulesUiState(
     val isLoading: Boolean = true,
     val modules: List<ModuleInfo> = emptyList(),
+    val installProgress: Map<String, ModuleInstallProgress> = emptyMap(),
     val errorMessage: String? = null,
     val userMessage: String? = null,
     val openUrlEvent: String? = null,
@@ -47,6 +49,11 @@ class ModulesViewModel(
         viewModelScope.launch {
             modulesRepository.modules.collect { list ->
                 _uiState.update { it.copy(isLoading = false, modules = list) }
+            }
+        }
+        viewModelScope.launch {
+            modulesRepository.installProgress.collect { progressMap ->
+                _uiState.update { it.copy(installProgress = progressMap) }
             }
         }
         viewModelScope.launch {

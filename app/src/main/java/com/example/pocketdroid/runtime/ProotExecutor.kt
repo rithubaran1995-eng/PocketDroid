@@ -14,6 +14,7 @@ class ProotExecutor(
     context: Context,
     private val paths: RuntimePaths = RuntimePaths(context),
 ) {
+    private val appContext = context.applicationContext
 
     fun ensureReadyOrThrow() {
         val check = paths.checkNativeBinaries()
@@ -24,6 +25,7 @@ class ProotExecutor(
             throw IOException("Alpine rootfs is not installed yet")
         }
         paths.ensureBaseDirs()
+        runCatching { AlpineDnsSync.sync(appContext, paths.rootfsDir) }
     }
 
     suspend fun execBlocking(

@@ -19,7 +19,10 @@ class N8nModuleTest {
         assertTrue(N8nModule.START_COMMAND.contains("/root/.n8n/.cache/v8-compile-cache"))
         assertTrue(N8nModule.START_COMMAND.contains("chmod 600 /root/.n8n/.n8n/config"))
         assertEquals("false", env["N8N_SECURE_COOKIE"])
-        assertEquals("--max-old-space-size=1024", env["NODE_OPTIONS"])
+        assertEquals(
+            "--max-old-space-size=1024 --dns-result-order=ipv4first --no-network-family-autoselection",
+            env["NODE_OPTIONS"],
+        )
         assertEquals("/root/.n8n/.cache/v8-compile-cache", env["NODE_COMPILE_CACHE"])
         assertEquals("4", env["DB_SQLITE_POOL_SIZE"])
         assertEquals("false", env["DB_SQLITE_VACUUM_ON_STARTUP"])
@@ -41,7 +44,10 @@ class N8nModuleTest {
 
         val clamped = N8nModule.buildStartEnvironment(port = 5679, maxOldSpaceMb = 64)
         assertEquals("5679", clamped["N8N_PORT"])
-        assertEquals("--max-old-space-size=256", clamped["NODE_OPTIONS"])
+        assertEquals(
+            "--max-old-space-size=256 --dns-result-order=ipv4first --no-network-family-autoselection",
+            clamped["NODE_OPTIONS"],
+        )
     }
 
     @Test
@@ -93,17 +99,44 @@ class N8nModuleTest {
         assertEquals(60_000L, N8nModule.OPEN_BUTTON_GRACE_MS)
         assertEquals("2.50.16", N8nModule.N8N_VERSION)
         assertEquals(
-            "npm install -g n8n@2.50.16 --prefer-offline --no-audit --no-fund --loglevel=http --fetch-retries=5 --fetch-retry-mintimeout=5000 --fetch-retry-maxtimeout=30000 && npm cache clean --force",
+            "npm install -g n8n@2.50.16 --omit=dev --prefer-offline --no-audit --no-fund --maxsockets=8 --loglevel=http --fetch-retries=5 --fetch-retry-mintimeout=3000 --fetch-retry-maxtimeout=20000 && npm cache clean --force",
             N8nModule.INSTALL_N8N_COMMAND,
         )
+        assertTrue(N8nModule.INSTALL_N8N_COMMAND.contains("--omit=dev"))
+        assertTrue(N8nModule.INSTALL_N8N_COMMAND.contains("--maxsockets=8"))
         assertEquals(15_000L, N8nModule.INSTALL_HEARTBEAT_INTERVAL_MS)
     }
 
     @Test
+    fun rankAlpineMirrorsPicksFastestRespondingAndKeepsFallbacks() {
+        val ranked = N8nModule.rankAlpineMirrors(
+            probeResults = listOf(
+                "https://dl-cdn.alpinelinux.org/alpine/v3.23" to 320L,
+                "https://ap.edge.kernel.org/alpine/v3.23" to null,
+                "https://mirror.jingk.ai/alpine/v3.23" to 85L,
+                "https://ftp.halifax.rwth-aachen.de/alpine/v3.23" to 190L,
+            ),
+        )
+        assertEquals("https://mirror.jingk.ai/alpine/v3.23", ranked.first())
+        assertEquals("https://ftp.halifax.rwth-aachen.de/alpine/v3.23", ranked[1])
+        assertEquals("https://dl-cdn.alpinelinux.org/alpine/v3.23", ranked[2])
+        assertEquals("https://ap.edge.kernel.org/alpine/v3.23", ranked[3])
+
+        val allFailed = N8nModule.rankAlpineMirrors(
+            probeResults = N8nModule.ALPINE_MIRROR_CANDIDATES.map { it to null },
+        )
+        assertEquals(N8nModule.ALPINE_MIRROR_CANDIDATES, allFailed)
+    }
+
+    @Test
     fun buildInstallNodeCommandSkipsWhenInstalledAndUsesFetchWithFallbackMirror() {
-        val script = N8nModule.buildInstallNodeCommand()
+        val script = N8nModule.buildInstallNodeCommand(
+            primaryMirrorBase = "https://mirror.jingk.ai/alpine/v3.23",
+            fallbackMirrorBase = "https://ftp.halifax.rwth-aachen.de/alpine/v3.23",
+        )
         assertTrue(script.contains("command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1"))
-        assertTrue(script.contains("options timeout:3 attempts:2\\nnameserver 8.8.8.8\\nnameserver 1.1.1.1\\nnameserver 8.8.4.4\\n"))
+        assertTrue(script.contains("[ -s /etc/resolv.conf ] || printf 'options timeout:3 attempts:2\\nnameserver 8.8.8.8\\nnameserver 1.1.1.1\\nnameserver 8.8.4.4\\n' > /etc/resolv.conf"))
+        assertTrue(script.contains("https://mirror.jingk.ai/alpine/v3.23/main"))
         assertTrue(script.contains("apk fetch --recursive -o /tmp/apk-dl nodejs npm"))
         assertTrue(script.contains("apk add --no-cache /tmp/apk-dl/*.apk"))
         assertTrue(script.contains("https://ftp.halifax.rwth-aachen.de/alpine/v3.23/main"))

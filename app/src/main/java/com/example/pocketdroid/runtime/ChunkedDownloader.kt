@@ -43,12 +43,14 @@ private data class ResolvedEndpoint(
 class ChunkedDownloader(
     private val parallelism: Int = DEFAULT_PARALLELISM,
     private val chunkSizeBytes: Long = DEFAULT_CHUNK_BYTES,
+    private val minParallelBytes: Long = MIN_PARALLEL_BYTES,
     private val connectTimeoutMs: Int = DEFAULT_CONNECT_TIMEOUT_MS,
     private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS,
     private val maxRedirects: Int = DEFAULT_MAX_REDIRECTS,
     private val maxChunkRetries: Int = DEFAULT_MAX_CHUNK_RETRIES,
     private val requireHttps: Boolean = true,
 ) {
+    private class RangeUnsupportedException(message: String) : IOException(message)
     suspend fun download(
         urlString: String,
         outputFile: File,
@@ -65,7 +67,7 @@ class ChunkedDownloader(
             fallbackTotalBytes
         }
 
-        if (!endpoint.acceptsRanges || totalBytes < MIN_PARALLEL_BYTES || parallelism <= 1) {
+        if (!endpoint.acceptsRanges || totalBytes < minParallelBytes || parallelism <= 1) {
             downloadSingleStream(
                 initialUrl = urlString,
                 outputFile = outputFile,
@@ -167,6 +169,16 @@ class ChunkedDownloader(
             }
 
             val err = firstError.get()
+            if (err is RangeUnsupportedException) {
+                chunkDir.deleteRecursively()
+                downloadSingleStream(
+                    initialUrl = urlString,
+                    outputFile = outputFile,
+                    expectedTotalBytes = totalBytes,
+                    onProgress = onProgress,
+                )
+                return@withContext
+            }
             if (err != null) {
                 throw if (err is BundleFallbackException) err
                 else BundleFallbackException("Parallel download interrupted: ${err.message}", err)
@@ -211,8 +223,10 @@ class ChunkedDownloader(
                         attempt += 1
                         continue
                     }
-                    if (code != HttpURLConnection.HTTP_PARTIAL && code != HttpURLConnection.HTTP_OK) {
-                        throw IOException("Chunk ${chunk.index} failed with HTTP $code")
+                    if (code != HttpURLConnection.HTTP_PARTIAL) {
+                        throw RangeUnsupportedException(
+                            "Server returned HTTP $code instead of 206 Partial Content for range request"
+                        )
                     }
                     conn.inputStream.use { input ->
                         FileOutputStream(tempFile).use { output ->
@@ -240,6 +254,12 @@ class ChunkedDownloader(
                     tempFile.delete()
                 }
                 return
+            } catch (e: RangeUnsupportedException) {
+                if (writtenThisAttempt > 0L) {
+                    onBytesReverted(writtenThisAttempt)
+                }
+                if (tempFile.exists()) tempFile.delete()
+                throw e
             } catch (e: Exception) {
                 if (writtenThisAttempt > 0L) {
                     onBytesReverted(writtenThisAttempt)

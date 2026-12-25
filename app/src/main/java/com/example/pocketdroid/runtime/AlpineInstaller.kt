@@ -10,7 +10,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
-import java.io.FileOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -22,6 +21,8 @@ class AlpineInstaller(
     private val paths: RuntimePaths = RuntimePaths(context),
     private val preferences: AppPreferences = AppPreferences(context),
 ) {
+    private val appContext = context.applicationContext
+    private val networkGuard = InstallNetworkGuard(appContext)
 
     sealed interface InstallState {
         data object Idle : InstallState
@@ -29,6 +30,8 @@ class AlpineInstaller(
             val progressPercent: Int,
             val downloadedBytes: Long,
             val totalBytes: Long,
+            val bytesPerSecond: Double = 0.0,
+            val etaSeconds: Long? = null,
         ) : InstallState
         data object Verifying : InstallState
         data class Extracting(val entriesExtracted: Int) : InstallState
@@ -80,9 +83,22 @@ class AlpineInstaller(
             }
 
             LogStore.append(TAG, "Downloading $rootfsUrl", LogStore.Level.INFO)
-            downloadFile(rootfsUrl, archiveFile) { downloaded, total ->
-                val percent = if (total > 0L) ((downloaded * 100L) / total).toInt().coerceIn(0, 100) else -1
-                _state.value = InstallState.Downloading(percent, downloaded, total)
+            val tracker = DownloadProgressTracker()
+            networkGuard.withHighSpeedLocks("AlpineInstall") {
+                FastDownloader().download(
+                    urlString = rootfsUrl,
+                    outputFile = archiveFile,
+                    chunkDir = File(paths.downloadsDir, ".chunks-alpine-$version"),
+                ) { downloaded, total ->
+                    val snapshot = tracker.update(downloaded, total) ?: return@download
+                    _state.value = InstallState.Downloading(
+                        progressPercent = snapshot.progressPercent,
+                        downloadedBytes = snapshot.downloadedBytes,
+                        totalBytes = snapshot.totalBytes,
+                        bytesPerSecond = snapshot.bytesPerSecond,
+                        etaSeconds = snapshot.etaSeconds,
+                    )
+                }
             }
 
             _state.value = InstallState.Verifying
@@ -160,43 +176,6 @@ class AlpineInstaller(
         }
     }
 
-    private fun downloadFile(
-        urlString: String,
-        outputFile: File,
-        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit,
-    ) {
-        outputFile.parentFile?.mkdirs()
-        val connection = openConnection(urlString)
-        try {
-            val code = connection.responseCode
-            if (code !in 200..299) {
-                throw IOException("Download failed (HTTP $code)")
-            }
-            val totalBytes = connection.contentLengthLong
-            var downloadedBytes = 0L
-            var lastReportedBytes = 0L
-            val buffer = ByteArray(DOWNLOAD_BUFFER_SIZE)
-
-            connection.inputStream.use { input ->
-                FileOutputStream(outputFile).use { output ->
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read == -1) break
-                        output.write(buffer, 0, read)
-                        downloadedBytes += read
-                        if (downloadedBytes - lastReportedBytes >= PROGRESS_STEP_BYTES) {
-                            lastReportedBytes = downloadedBytes
-                            onProgress(downloadedBytes, totalBytes)
-                        }
-                    }
-                }
-            }
-            onProgress(downloadedBytes, totalBytes)
-        } finally {
-            connection.disconnect()
-        }
-    }
-
     private fun openConnection(urlString: String): HttpURLConnection {
         return (URL(urlString).openConnection() as HttpURLConnection).apply {
             connectTimeout = CONNECT_TIMEOUT_MS
@@ -233,8 +212,7 @@ class AlpineInstaller(
 
         private const val CONNECT_TIMEOUT_MS = 15_000
         private const val READ_TIMEOUT_MS = 60_000
-        private const val DOWNLOAD_BUFFER_SIZE = 16 * 1024
-        private const val PROGRESS_STEP_BYTES = 64 * 1024L
+        private const val DOWNLOAD_BUFFER_SIZE = 128 * 1024
 
         internal fun parseSha256Digest(rawContent: String): String {
             val token = rawContent.trim().split(Regex("\\s+")).firstOrNull().orEmpty()
