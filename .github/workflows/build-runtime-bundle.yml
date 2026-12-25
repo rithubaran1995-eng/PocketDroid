@@ -87,10 +87,6 @@ jobs:
               && find /usr/local/lib/node_modules -type f -iname '*.md' \
                    ! -iname '*license*' ! -iname '*notice*' ! -iname '*copying*' -delete \
               && find /usr/local/lib/node_modules -type d \( \
-                   -name 'test' -o -name 'tests' -o -name '__tests__' -o \
-                   -name 'example' -o -name 'examples' -o -name 'coverage' \
-                 \) -prune -exec rm -rf {} + \
-              && find /usr/local/lib/node_modules -type d \( \
                    -name 'darwin-arm64' -o -name 'darwin-x64' -o \
                    -name 'win32-x64' -o -name 'win32-ia32' -o -name 'win32-arm64' -o \
                    -name 'linux-x64' -o -name 'linux-x64-gnu' -o -name 'linux-x64-musl' -o \
