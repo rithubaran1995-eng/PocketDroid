@@ -111,6 +111,7 @@ class RuntimeBundleInstaller(
         var archiveFile: File? = null
         var chunkDir: File? = null
         var clearChunksOnFinally = false
+        var deleteArchiveOnFinally = false
 
         try {
             paths.ensureBaseDirs()
@@ -175,47 +176,61 @@ class RuntimeBundleInstaller(
             val targetChunkDir = File(paths.downloadsDir, ".chunks-${manifest.sha256.take(12)}")
             archiveFile = targetArchive
             chunkDir = targetChunkDir
-            LogStore.append(
-                TAG,
-                "Downloading runtime bundle ${manifest.archiveName} (${manifest.archiveSizeBytes / (1024L * 1024L)} MB, ${ChunkedDownloader.DEFAULT_PARALLELISM} parallel streams)",
-                LogStore.Level.INFO,
-            )
-            val tracker = DownloadProgressTracker()
-            networkGuard.withHighSpeedLocks("RuntimeBundleInstall") {
-                ChunkedDownloader().download(
-                    urlString = archiveUrl,
-                    outputFile = targetArchive,
-                    chunkDir = targetChunkDir,
-                    fallbackTotalBytes = manifest.archiveSizeBytes,
-                ) { progress ->
-                    val snapshot = tracker.update(progress.downloadedBytes, progress.totalBytes)
-                        ?: return@download
-                    _state.value = BundleInstallState.Downloading(
-                        progressPercent = snapshot.progressPercent,
-                        downloadedBytes = snapshot.downloadedBytes,
-                        totalBytes = snapshot.totalBytes,
-                        bytesPerSecond = snapshot.bytesPerSecond,
-                        etaSeconds = snapshot.etaSeconds,
-                    )
-                }
-            }
 
-            _state.value = BundleInstallState.Verifying
-            LogStore.append(TAG, "Verifying runtime bundle SHA-256 checksum", LogStore.Level.INFO)
-            val actualSha256 = computeSha256(targetArchive)
-            if (!actualSha256.equals(manifest.sha256, ignoreCase = true)) {
-                targetArchive.delete()
+            val cachedVerified = targetArchive.isFile &&
+                targetArchive.length() == manifest.archiveSizeBytes &&
+                computeSha256(targetArchive).equals(manifest.sha256, ignoreCase = true)
+
+            if (cachedVerified) {
                 clearChunksOnFinally = true
                 LogStore.append(
                     TAG,
-                    "Runtime bundle SHA-256 mismatch (expected ${manifest.sha256}, got $actualSha256); discarding archive",
-                    LogStore.Level.WARN,
+                    "Reusing previously verified runtime bundle ${manifest.archiveName}",
+                    LogStore.Level.INFO,
                 )
-                throw BundleFallbackException(
-                    "SHA-256 verification failed for ${manifest.archiveName}"
+            } else {
+                LogStore.append(
+                    TAG,
+                    "Downloading runtime bundle ${manifest.archiveName} (${manifest.archiveSizeBytes / (1024L * 1024L)} MB, ${ChunkedDownloader.DEFAULT_PARALLELISM} parallel streams)",
+                    LogStore.Level.INFO,
                 )
+                val tracker = DownloadProgressTracker()
+                networkGuard.withHighSpeedLocks("RuntimeBundleInstall") {
+                    ChunkedDownloader().download(
+                        urlString = archiveUrl,
+                        outputFile = targetArchive,
+                        chunkDir = targetChunkDir,
+                        fallbackTotalBytes = manifest.archiveSizeBytes,
+                    ) { progress ->
+                        val snapshot = tracker.update(progress.downloadedBytes, progress.totalBytes)
+                            ?: return@download
+                        _state.value = BundleInstallState.Downloading(
+                            progressPercent = snapshot.progressPercent,
+                            downloadedBytes = snapshot.downloadedBytes,
+                            totalBytes = snapshot.totalBytes,
+                            bytesPerSecond = snapshot.bytesPerSecond,
+                            etaSeconds = snapshot.etaSeconds,
+                        )
+                    }
+                }
+
+                _state.value = BundleInstallState.Verifying
+                LogStore.append(TAG, "Verifying runtime bundle SHA-256 checksum", LogStore.Level.INFO)
+                val actualSha256 = computeSha256(targetArchive)
+                if (!actualSha256.equals(manifest.sha256, ignoreCase = true)) {
+                    deleteArchiveOnFinally = true
+                    clearChunksOnFinally = true
+                    LogStore.append(
+                        TAG,
+                        "Runtime bundle SHA-256 mismatch (expected ${manifest.sha256}, got $actualSha256); discarding archive",
+                        LogStore.Level.WARN,
+                    )
+                    throw BundleFallbackException(
+                        "SHA-256 verification failed for ${manifest.archiveName}"
+                    )
+                }
+                clearChunksOnFinally = true
             }
-            clearChunksOnFinally = true
 
             if (stagingDir.exists()) {
                 stagingDir.deleteRecursively()
@@ -259,6 +274,7 @@ class RuntimeBundleInstaller(
 
             preferences.alpineVersion = manifest.alpineVersion
             alpineInstaller?.markReady(manifest.alpineVersion)
+            deleteArchiveOnFinally = true
             _state.value = BundleInstallState.Ready(manifest.alpineVersion, manifest.n8nVersion)
             LogStore.append(
                 TAG,
@@ -281,9 +297,11 @@ class RuntimeBundleInstaller(
             _state.value = BundleInstallState.Error(msg)
             Result.failure(e)
         } finally {
-            archiveFile?.let { file ->
-                if (file.exists()) {
-                    file.delete()
+            if (deleteArchiveOnFinally) {
+                archiveFile?.let { file ->
+                    if (file.exists()) {
+                        file.delete()
+                    }
                 }
             }
             if (clearChunksOnFinally) {

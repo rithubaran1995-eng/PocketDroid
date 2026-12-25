@@ -1,6 +1,8 @@
 package com.example.pocketdroid.runtime
 
+import android.system.ErrnoException
 import android.system.Os
+import android.system.OsConstants
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream
@@ -16,6 +18,8 @@ object TarGzExtractor {
         fun symlink(target: String, path: String)
         fun hardlink(target: String, path: String)
         fun chmod(path: String, mode: Int)
+        fun statMode(path: String): Int = 0
+        fun readlink(path: String): String? = null
     }
 
     val androidPosixOps: PosixOps = object : PosixOps {
@@ -29,6 +33,22 @@ object TarGzExtractor {
 
         override fun chmod(path: String, mode: Int) {
             Os.chmod(path, mode)
+        }
+
+        override fun statMode(path: String): Int {
+            return try {
+                Os.lstat(path).st_mode and MODE_MASK
+            } catch (_: Exception) {
+                0
+            }
+        }
+
+        override fun readlink(path: String): String? {
+            return try {
+                Os.readlink(path)
+            } catch (_: Exception) {
+                null
+            }
         }
     }
 
@@ -51,6 +71,7 @@ object TarGzExtractor {
         }
 
         var count = 0
+        var hardlinksAllowed = true
         val deferredHardLinks = mutableListOf<Pair<File, File>>()
         val deferredDirModes = mutableListOf<Pair<File, Int>>()
 
@@ -97,9 +118,14 @@ object TarGzExtractor {
                                     entryName = entry.linkName,
                                 )
                                 destFile.parentFile?.mkdirs()
-                                if (linkTarget.exists()) {
-                                    if (destFile.exists()) destFile.delete()
-                                    posixOps.hardlink(linkTarget.absolutePath, destFile.absolutePath)
+                                if (linkTarget.exists() || posixOps.readlink(linkTarget.absolutePath) != null) {
+                                    if (destFile.exists() || isSymlink(destFile)) destFile.delete()
+                                    hardlinksAllowed = createHardlinkOrCopy(
+                                        target = linkTarget,
+                                        dest = destFile,
+                                        posixOps = posixOps,
+                                        tryHardlink = hardlinksAllowed,
+                                    )
                                 } else {
                                     deferredHardLinks.add(linkTarget to destFile)
                                 }
@@ -127,9 +153,14 @@ object TarGzExtractor {
         }
 
         for ((target, link) in deferredHardLinks) {
-            if (target.exists()) {
-                if (link.exists()) link.delete()
-                posixOps.hardlink(target.absolutePath, link.absolutePath)
+            if (target.exists() || posixOps.readlink(target.absolutePath) != null) {
+                if (link.exists() || isSymlink(link)) link.delete()
+                hardlinksAllowed = createHardlinkOrCopy(
+                    target = target,
+                    dest = link,
+                    posixOps = posixOps,
+                    tryHardlink = hardlinksAllowed,
+                )
             }
         }
 
@@ -142,6 +173,63 @@ object TarGzExtractor {
 
         onProgress(count)
         return count
+    }
+
+    internal fun createHardlinkOrCopy(
+        target: File,
+        dest: File,
+        posixOps: PosixOps,
+        tryHardlink: Boolean,
+    ): Boolean {
+        if (tryHardlink) {
+            try {
+                posixOps.hardlink(target.absolutePath, dest.absolutePath)
+                return true
+            } catch (e: Exception) {
+                if (!isHardlinkFallbackError(e)) {
+                    throw e
+                }
+                // Android SELinux (untrusted_app) blocks link() with EACCES; fall back to copy for remaining entries.
+            }
+        }
+        val symTarget = posixOps.readlink(target.absolutePath)
+        if (symTarget != null) {
+            posixOps.symlink(symTarget, dest.absolutePath)
+            return false
+        }
+        copyFilePreservingMode(target, dest, posixOps)
+        return false
+    }
+
+    internal fun isHardlinkFallbackError(error: Throwable): Boolean {
+        if (error is ErrnoException) {
+            return error.errno == OsConstants.EACCES ||
+                error.errno == OsConstants.EPERM ||
+                error.errno == OsConstants.EXDEV ||
+                error.errno == OsConstants.EMLINK
+        }
+        val msg = error.message.orEmpty()
+        return msg.contains("EACCES", ignoreCase = true) ||
+            msg.contains("EPERM", ignoreCase = true) ||
+            msg.contains("EXDEV", ignoreCase = true) ||
+            msg.contains("Permission denied", ignoreCase = true) ||
+            msg.contains("Operation not permitted", ignoreCase = true)
+    }
+
+    private fun copyFilePreservingMode(source: File, dest: File, posixOps: PosixOps) {
+        dest.parentFile?.mkdirs()
+        FileInputStream(source).use { input ->
+            FileOutputStream(dest).use { output ->
+                input.copyTo(output, bufferSize = COPY_BUFFER_SIZE)
+            }
+        }
+        val sourceMode = posixOps.statMode(source.absolutePath)
+        val mode = when {
+            sourceMode > 0 -> (sourceMode and MODE_MASK) or OWNER_RW
+            source.canExecute() -> DEFAULT_EXEC_MODE
+            else -> DEFAULT_FILE_MODE
+        }
+        posixOps.chmod(dest.absolutePath, mode)
     }
 
     internal fun resolveSafeDestination(
@@ -169,5 +257,8 @@ object TarGzExtractor {
     private const val MODE_MASK = 0x1FF // 0777
     private const val OWNER_RW = 0x180  // 0600
     private const val OWNER_RWX = 0x1C0 // 0700
+    private const val DEFAULT_FILE_MODE = 0x1A4 // 0644
+    private const val DEFAULT_EXEC_MODE = 0x1ED // 0755
+    private const val COPY_BUFFER_SIZE = 64 * 1024
     const val DEFAULT_PROGRESS_INTERVAL = 250
 }

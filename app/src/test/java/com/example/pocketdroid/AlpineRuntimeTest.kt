@@ -154,6 +154,60 @@ class AlpineRuntimeTest {
         assertTrue(!File(targetDir, "dev/null").exists())
     }
 
+    @Test
+    fun extractFallsBackToCopyWhenHardlinkThrowsEacces() {
+        val archive = tempFolder.newFile("hardlink-eacces.tar.gz")
+        val targetDir = tempFolder.newFolder("rootfs-hardlink")
+        val hardlinkAttempts = mutableListOf<Pair<String, String>>()
+        val chmodCalls = mutableListOf<Pair<String, Int>>()
+
+        createArchive(archive) { tar ->
+            // Deferred hardlink (appears before target file)
+            val deferredLink = TarArchiveEntry("usr/bin/tool-deferred", TarArchiveEntry.LF_LINK).apply {
+                linkName = "usr/bin/tool"
+            }
+            tar.putArchiveEntry(deferredLink)
+            tar.closeArchiveEntry()
+
+            val payload = "#!/bin/sh\necho ok\n".toByteArray()
+            val fileEntry = TarArchiveEntry("usr/bin/tool").apply {
+                size = payload.size.toLong()
+                mode = 0b111_101_101
+            }
+            tar.putArchiveEntry(fileEntry)
+            tar.write(payload)
+            tar.closeArchiveEntry()
+
+            // Inline hardlink (appears after target file)
+            val inlineLink = TarArchiveEntry("usr/bin/tool-inline", TarArchiveEntry.LF_LINK).apply {
+                linkName = "usr/bin/tool"
+            }
+            tar.putArchiveEntry(inlineLink)
+            tar.closeArchiveEntry()
+        }
+
+        val eaccesOps = object : TarGzExtractor.PosixOps {
+            override fun symlink(target: String, path: String) = Unit
+            override fun hardlink(target: String, path: String) {
+                hardlinkAttempts.add(target to path)
+                throw IOException("link failed: EACCES (Permission denied)")
+            }
+            override fun chmod(path: String, mode: Int) {
+                chmodCalls.add(path to mode)
+            }
+            override fun statMode(path: String): Int = 0b111_101_101
+        }
+
+        val count = TarGzExtractor.extract(archive, targetDir, posixOps = eaccesOps)
+        assertEquals(3, count)
+        // Hardlink syscall should stop retrying after the first EACCES failure.
+        assertEquals(1, hardlinkAttempts.size)
+        assertEquals("#!/bin/sh\necho ok\n", File(targetDir, "usr/bin/tool-inline").readText())
+        assertEquals("#!/bin/sh\necho ok\n", File(targetDir, "usr/bin/tool-deferred").readText())
+        assertTrue(chmodCalls.any { it.first.endsWith("tool-inline") && it.second == 0b111_101_101 })
+        assertTrue(chmodCalls.any { it.first.endsWith("tool-deferred") && it.second == 0b111_101_101 })
+    }
+
     private fun createArchive(file: File, populate: (TarArchiveOutputStream) -> Unit) {
         FileOutputStream(file).use { out ->
             GzipCompressorOutputStream(out).use { gzip ->

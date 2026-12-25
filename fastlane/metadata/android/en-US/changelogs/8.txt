@@ -1,0 +1,3 @@
+Release v1.0.7:
+- Fixed "link failed: EACCES (Permission denied)" when unpacking the runtime bundle on Android devices whose SELinux policy blocks hardlinks (Os.link). TarGzExtractor now safely falls back to copying files while preserving POSIX permissions (and stops retrying Os.link after the first EACCES).
+- RuntimeBundleInstaller now keeps a SHA-256-verified archive across extraction failures so retrying never forces a re-download.
