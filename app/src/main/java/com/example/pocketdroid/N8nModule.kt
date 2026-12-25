@@ -86,6 +86,8 @@ class N8nModule : Module {
     override val displayName: String = "n8n"
     override val port: Int = DEFAULT_PORT
     override val startupGraceMs: Long = STARTUP_GRACE_MS
+    override val typicalMemoryLabel: String = "~450–650 MB RAM"
+    override val typicalCpuLabel: String = "Medium CPU"
 
     @Volatile
     private var appContext: Context? = null

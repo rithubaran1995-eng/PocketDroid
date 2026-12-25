@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.pocketdroid.ModuleStatus
 import com.example.pocketdroid.N8nModule
 import com.example.pocketdroid.data.BackupPreview
+import com.example.pocketdroid.data.BackupSchedule
 import com.example.pocketdroid.data.LocalNetworkAddressMonitor
 import com.example.pocketdroid.data.ModulesRepository
 import com.example.pocketdroid.data.RuntimePathsInfo
@@ -28,6 +29,11 @@ data class SettingsUiState(
     val webhookBaseUrlDraft: String = "",
     val webhookBaseUrlError: String? = null,
     val developerMode: Boolean = false,
+    val logsInMemoryOnly: Boolean = false,
+    val backupSchedule: BackupSchedule = BackupSchedule.OFF,
+    val backupFolderUri: String? = null,
+    val backupFolderLabel: String? = null,
+    val lastAutoBackupAtMs: Long = 0L,
     val restartN8nNeeded: Boolean = false,
     val batteryOptExempt: Boolean = false,
     val pathsInfo: RuntimePathsInfo? = null,
@@ -67,6 +73,11 @@ class SettingsViewModel(
                         webhookBaseUrl = settings.webhookBaseUrl,
                         webhookBaseUrlDraft = if (shouldSyncDraft) settings.webhookBaseUrl else current.webhookBaseUrlDraft,
                         developerMode = settings.developerMode,
+                        logsInMemoryOnly = settings.logsInMemoryOnly,
+                        backupSchedule = settings.backupSchedule,
+                        backupFolderUri = settings.backupFolderUri,
+                        backupFolderLabel = settings.backupFolderLabel,
+                        lastAutoBackupAtMs = settings.lastAutoBackupAtMs,
                     )
                 }
             }
@@ -76,6 +87,7 @@ class SettingsViewModel(
 
     fun refresh() {
         viewModelScope.launch {
+            settingsRepository.refreshFromPreferences()
             val paths = runtimeRepository.getPathsSummary()
             _uiState.update {
                 it.copy(
@@ -102,6 +114,42 @@ class SettingsViewModel(
     fun onDeveloperModeChanged(enabled: Boolean) {
         viewModelScope.launch {
             settingsRepository.setDeveloperMode(enabled)
+        }
+    }
+
+    fun onLogsInMemoryOnlyChanged(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setLogsInMemoryOnly(enabled)
+            _uiState.update {
+                it.copy(
+                    userMessage = if (enabled) {
+                        "Logs will stay in memory only (reduces storage wear)"
+                    } else {
+                        "Batched disk logging enabled (flushes every 5s)"
+                    },
+                )
+            }
+        }
+    }
+
+    fun onBackupScheduleChanged(schedule: BackupSchedule) {
+        viewModelScope.launch {
+            settingsRepository.setBackupSchedule(schedule)
+            val msg = when {
+                schedule == BackupSchedule.OFF -> "Automatic backups turned off"
+                _uiState.value.backupFolderUri.isNullOrBlank() -> "Choose a backup folder to activate ${schedule.label.lowercase()} backups"
+                else -> "Automatic backups set to ${schedule.label} (keeps last 3)"
+            }
+            _uiState.update { it.copy(userMessage = msg) }
+        }
+    }
+
+    fun onBackupFolderSelected(uri: Uri, displayLabel: String) {
+        viewModelScope.launch {
+            settingsRepository.setBackupFolder(uri.toString(), displayLabel)
+            _uiState.update {
+                it.copy(userMessage = "Auto-backup folder set to $displayLabel")
+            }
         }
     }
 

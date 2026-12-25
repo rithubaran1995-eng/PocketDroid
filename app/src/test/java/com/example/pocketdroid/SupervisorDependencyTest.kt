@@ -1,0 +1,54 @@
+package com.example.pocketdroid
+
+import com.example.pocketdroid.data.BackupSchedule
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SupervisorDependencyTest {
+
+    private class FakeModule(
+        override val id: String,
+        override val displayName: String,
+        override val port: Int = 5678,
+        override val dependsOn: List<String> = emptyList(),
+        var healthy: Boolean = false,
+    ) : Module {
+        override fun isInstalled(): Boolean = true
+        override fun isHealthy(): Boolean = healthy
+    }
+
+    @Test
+    fun dependentModuleWaitsUntilPrerequisiteIsHealthy() {
+        val n8n = FakeModule(id = "n8n", displayName = "n8n", healthy = false)
+        val tunnel = FakeModule(id = "ssh_tunnel", displayName = "SSH Tunnel", dependsOn = listOf("n8n"))
+        val modules = mapOf(n8n.id to n8n, tunnel.id to tunnel)
+
+        val missingBefore = SupervisorService.unresolvedDependencies(tunnel, modules::get)
+        assertEquals(listOf("n8n"), missingBefore.map { it.id })
+        assertEquals("Waiting for n8n…", SupervisorService.waitingDetailFor(missingBefore))
+
+        // Once prerequisite becomes healthy, dependency gate clears.
+        n8n.healthy = true
+        val missingAfter = SupervisorService.unresolvedDependencies(tunnel, modules::get)
+        assertTrue(missingAfter.isEmpty())
+        assertNull(SupervisorService.waitingDetailFor(missingAfter))
+    }
+
+    @Test
+    fun moduleWithoutDependenciesStartsImmediately() {
+        val standalone = FakeModule(id = "ssh_tunnel", displayName = "SSH Tunnel", dependsOn = emptyList())
+        val missing = SupervisorService.unresolvedDependencies(standalone) { null }
+        assertTrue(missing.isEmpty())
+        assertNull(SupervisorService.waitingDetailFor(missing))
+    }
+
+    @Test
+    fun backupScheduleParsesFallbackSafely() {
+        assertEquals(BackupSchedule.OFF, BackupSchedule.fromStorageValue(null))
+        assertEquals(BackupSchedule.OFF, BackupSchedule.fromStorageValue("unknown"))
+        assertEquals(BackupSchedule.DAILY, BackupSchedule.fromStorageValue("daily"))
+        assertEquals(BackupSchedule.WEEKLY, BackupSchedule.fromStorageValue("WEEKLY"))
+    }
+}

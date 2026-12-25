@@ -37,6 +37,14 @@ object LogStore {
         fileLogger = logger
     }
 
+    fun setFileLoggingMemoryOnly(memoryOnly: Boolean) {
+        fileLogger?.setMemoryOnlyMode(memoryOnly)
+    }
+
+    fun flushFileLogger() {
+        fileLogger?.flush()
+    }
+
     fun append(
         tag: String,
         message: String,

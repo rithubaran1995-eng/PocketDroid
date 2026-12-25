@@ -7,17 +7,24 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
 
 class RotatingFileLogger(
     private val logDir: File,
     private val baseFileName: String = DEFAULT_BASE_FILE_NAME,
     private val maxBytesPerFile: Long = DEFAULT_MAX_BYTES_PER_FILE,
     private val maxFiles: Int = DEFAULT_MAX_FILES,
+    private val flushIntervalMs: Long = DEFAULT_FLUSH_INTERVAL_MS,
+    @Volatile var memoryOnly: Boolean = false,
 ) {
     private val lock = Any()
     private val formatter = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
-    private val writeExecutor by lazy {
-        Executors.newSingleThreadExecutor { runnable ->
+    private val pendingLines = ArrayDeque<String>()
+    private var flushScheduled = false
+
+    private val scheduler: ScheduledExecutorService by lazy {
+        Executors.newSingleThreadScheduledExecutor { runnable ->
             Thread(runnable, "PocketDroid-FileLogger").apply { isDaemon = true }
         }
     }
@@ -25,17 +32,91 @@ class RotatingFileLogger(
     val activeFile: File
         get() = File(logDir, baseFileName)
 
+    val pendingLineCount: Int
+        get() = synchronized(lock) { pendingLines.size }
+
+    fun setMemoryOnlyMode(enabled: Boolean) {
+        memoryOnly = enabled
+        if (enabled) {
+            synchronized(lock) {
+                pendingLines.clear()
+                flushScheduled = false
+            }
+        }
+    }
+
     fun enqueue(timestampMs: Long, tag: String, level: LogStore.Level, message: String) {
-        writeExecutor.execute {
-            append(timestampMs, tag, level, message)
+        if (memoryOnly) return
+        val line = formatLine(timestampMs, tag, level, message)
+        val shouldScheduleFlush: Boolean
+        synchronized(lock) {
+            if (memoryOnly) return
+            pendingLines.addLast(line)
+            if (pendingLines.size > MAX_PENDING_LINES) {
+                pendingLines.removeFirst()
+            }
+            shouldScheduleFlush = !flushScheduled
+            if (shouldScheduleFlush && level != LogStore.Level.ERROR) {
+                flushScheduled = true
+            }
+        }
+        if (level == LogStore.Level.ERROR) {
+            scheduler.execute { flush() }
+        } else if (shouldScheduleFlush) {
+            scheduler.schedule(
+                {
+                    synchronized(lock) { flushScheduled = false }
+                    flush()
+                },
+                flushIntervalMs,
+                TimeUnit.MILLISECONDS,
+            )
         }
     }
 
     fun append(timestampMs: Long, tag: String, level: LogStore.Level, message: String) {
-        val line = synchronized(lock) {
-            "${formatter.format(Date(timestampMs))} [${level.name.first()}/$tag] $message\n"
+        if (memoryOnly) return
+        writeBytesLocked(formatLine(timestampMs, tag, level, message).toByteArray(Charsets.UTF_8))
+    }
+
+    fun flush() {
+        val batch: String
+        synchronized(lock) {
+            if (memoryOnly) {
+                pendingLines.clear()
+                return
+            }
+            if (pendingLines.isEmpty()) return
+            val sb = StringBuilder(pendingLines.size * 64)
+            while (pendingLines.isNotEmpty()) {
+                sb.append(pendingLines.removeFirst())
+            }
+            batch = sb.toString()
         }
-        val bytes = line.toByteArray(Charsets.UTF_8)
+        writeBytesLocked(batch.toByteArray(Charsets.UTF_8))
+    }
+
+    fun listLogFiles(): List<File> = synchronized(lock) {
+        buildList {
+            if (activeFile.isFile) add(activeFile)
+            for (index in 1 until maxFiles) {
+                val rotated = rotatedFile(index)
+                if (rotated.isFile) add(rotated)
+            }
+        }
+    }
+
+    private fun formatLine(
+        timestampMs: Long,
+        tag: String,
+        level: LogStore.Level,
+        message: String,
+    ): String = synchronized(lock) {
+        "${formatter.format(Date(timestampMs))} [${level.name.first()}/$tag] $message\n"
+    }
+
+    private fun writeBytesLocked(bytes: ByteArray) {
+        if (bytes.isEmpty()) return
         synchronized(lock) {
             try {
                 if (!logDir.exists() && !logDir.mkdirs()) return
@@ -48,16 +129,6 @@ class RotatingFileLogger(
                 }
             } catch (_: IOException) {
                 // Best-effort file logging; never crash app or service on I/O failure.
-            }
-        }
-    }
-
-    fun listLogFiles(): List<File> = synchronized(lock) {
-        buildList {
-            if (activeFile.isFile) add(activeFile)
-            for (index in 1 until maxFiles) {
-                val rotated = rotatedFile(index)
-                if (rotated.isFile) add(rotated)
             }
         }
     }
@@ -94,5 +165,7 @@ class RotatingFileLogger(
         const val DEFAULT_BASE_FILE_NAME = "pocketdroid.log"
         const val DEFAULT_MAX_BYTES_PER_FILE = 1_048_576L // 1 MiB
         const val DEFAULT_MAX_FILES = 3
+        const val DEFAULT_FLUSH_INTERVAL_MS = 5_000L
+        private const val MAX_PENDING_LINES = 500
     }
 }

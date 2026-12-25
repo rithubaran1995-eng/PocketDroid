@@ -90,10 +90,15 @@ object EverydayPresentation {
         val detail = if (developerMode) {
             buildList {
                 add("Port ${module.port}")
-                if (!module.statusDetail.isNullOrBlank()) add(module.statusDetail)
+                if (!module.waitingReason.isNullOrBlank()) {
+                    add(module.waitingReason)
+                } else if (!module.statusDetail.isNullOrBlank()) {
+                    add(module.statusDetail)
+                }
             }.joinToString(" • ")
         } else {
             when {
+                !module.waitingReason.isNullOrBlank() -> module.waitingReason
                 module.status == ModuleStatus.RUNNING && module.publicUrl != null -> "Secure link is active"
                 module.status == ModuleStatus.RUNNING && module.id == N8nModule.MODULE_ID -> "Ready on this phone and Wi-Fi"
                 module.status == ModuleStatus.STARTING -> "Getting ready, this may take a moment"
@@ -101,11 +106,21 @@ object EverydayPresentation {
                 else -> null
             }
         }
+        val statusLabel = if (!module.waitingReason.isNullOrBlank() && module.status == ModuleStatus.STOPPED) {
+            "Waiting…"
+        } else {
+            friendlyStatusLabel(module.status)
+        }
+        val badgeTone = if (!module.waitingReason.isNullOrBlank() && module.status == ModuleStatus.STOPPED) {
+            BadgeTone.TERTIARY
+        } else {
+            statusBadgeTone(module.status)
+        }
         return FriendlyModulePresentation(
             title = title,
             description = description,
-            statusLabel = friendlyStatusLabel(module.status),
-            badgeTone = statusBadgeTone(module.status),
+            statusLabel = statusLabel,
+            badgeTone = badgeTone,
             detailLabel = detail,
         )
     }

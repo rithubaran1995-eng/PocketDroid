@@ -384,6 +384,25 @@ private fun ModuleCard(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
+        val resourceEstimate = listOf(module.typicalMemoryLabel, module.typicalCpuLabel)
+            .filter { it.isNotBlank() }
+            .joinToString(" • ")
+        if (resourceEstimate.isNotEmpty()) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = RoundedCornerShape(8.dp),
+            ) {
+                Text(
+                    text = resourceEstimate,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
+        }
+
         LabeledSwitchRow(
             title = if (developerMode) "Auto-start with supervisor" else "Start automatically",
             subtitle = presentation.detailLabel ?: if (module.enabled) {
@@ -573,15 +592,26 @@ private fun ModulesPreview() {
             uiState = ModulesUiState(
                 isLoading = false,
                 modules = listOf(
-                    ModuleInfo("n8n", "n8n", 5678, enabled = true, status = ModuleStatus.RUNNING, isInstalled = true),
+                    ModuleInfo(
+                        id = "n8n",
+                        displayName = "n8n",
+                        port = 5678,
+                        enabled = true,
+                        status = ModuleStatus.RUNNING,
+                        isInstalled = true,
+                        typicalMemoryLabel = "~450–650 MB RAM",
+                        typicalCpuLabel = "Medium CPU",
+                    ),
                     ModuleInfo(
                         id = SshTunnelModule.MODULE_ID,
                         displayName = "SSH Tunnel",
                         port = 5678,
-                        enabled = false,
-                        status = ModuleStatus.RUNNING,
+                        enabled = true,
+                        status = ModuleStatus.STOPPED,
                         isInstalled = true,
-                        publicUrl = "https://amber-brook.run.pinggy-free.link",
+                        waitingReason = "Waiting for n8n…",
+                        typicalMemoryLabel = "~45 MB RAM",
+                        typicalCpuLabel = "Low CPU",
                     ),
                     ModuleInfo(
                         id = CloudflareTunnelModule.MODULE_ID,
@@ -590,6 +620,8 @@ private fun ModulesPreview() {
                         enabled = false,
                         status = ModuleStatus.NOT_INSTALLED,
                         isInstalled = false,
+                        typicalMemoryLabel = "~45–75 MB RAM",
+                        typicalCpuLabel = "Low CPU",
                     ),
                 ),
             ),

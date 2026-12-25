@@ -32,7 +32,7 @@ class PocketDroidContainer(context: Context) {
 
     val supervisorRepository = SupervisorRepository(appContext)
     val modulesRepository = ModulesRepository(supervisorRepository, preferences)
-    val settingsRepository = SettingsRepository(preferences, supervisorRepository)
+    val settingsRepository = SettingsRepository(preferences, supervisorRepository, appContext)
     val runtimeRepository = RuntimeRepository(
         context = appContext,
         paths = runtimePaths,

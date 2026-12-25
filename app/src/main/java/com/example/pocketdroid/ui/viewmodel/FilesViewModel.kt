@@ -8,6 +8,9 @@ import com.example.pocketdroid.data.SettingsRepository
 import com.example.pocketdroid.runtime.LargeOrBinaryFileException
 import com.example.pocketdroid.runtime.RootfsEntry
 import com.example.pocketdroid.runtime.RootfsFileManager
+import com.example.pocketdroid.runtime.SqliteInspector
+import com.example.pocketdroid.runtime.SqliteSnapshot
+import com.example.pocketdroid.runtime.SqliteTableData
 import com.example.pocketdroid.ui.model.EverydayPresentation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -36,6 +39,14 @@ data class FileInfoPromptState(
     val reason: String,
 )
 
+data class SqliteInspectorState(
+    val snapshot: SqliteSnapshot? = null,
+    val fileName: String = "",
+    val isLoading: Boolean = true,
+    val selectedTableData: SqliteTableData? = null,
+    val errorMessage: String? = null,
+)
+
 data class FilesUiState(
     val isLoading: Boolean = true,
     val isRootfsReady: Boolean = true,
@@ -58,6 +69,10 @@ data class FilesUiState(
     val openInShellEvent: String? = null,
     val exportPathPending: String? = null,
     val launchExportEvent: String? = null,
+    val exportZipPathPending: String? = null,
+    val launchZipExportEvent: String? = null,
+    val sqlitePromptTarget: RootfsEntry? = null,
+    val sqliteInspector: SqliteInspectorState? = null,
 ) {
     val filteredEntries: List<RootfsEntry>
         get() = EverydayPresentation.filterEntriesByName(entries, searchQuery)
@@ -217,8 +232,114 @@ class FilesViewModel(
                     )
                 }
             }
+            SqliteInspector.isSqliteFileName(entry.name) -> {
+                _uiState.update { it.copy(sqlitePromptTarget = entry) }
+            }
             else -> onEditFile(entry)
         }
+    }
+
+    fun onDismissSqlitePrompt() {
+        _uiState.update { it.copy(sqlitePromptTarget = null) }
+    }
+
+    fun onOpenSqliteInspector(entry: RootfsEntry) {
+        closeActiveSnapshot()
+        _uiState.update {
+            it.copy(
+                sqlitePromptTarget = null,
+                sqliteInspector = SqliteInspectorState(
+                    fileName = entry.name,
+                    isLoading = true,
+                ),
+            )
+        }
+        viewModelScope.launch {
+            val result = filesRepository.openSqliteSnapshot(entry.alpinePath)
+            _uiState.update { state ->
+                result.fold(
+                    onSuccess = { snapshot ->
+                        state.copy(
+                            sqliteInspector = SqliteInspectorState(
+                                snapshot = snapshot,
+                                fileName = entry.name,
+                                isLoading = false,
+                            ),
+                        )
+                    },
+                    onFailure = { err ->
+                        state.copy(
+                            sqliteInspector = SqliteInspectorState(
+                                fileName = entry.name,
+                                isLoading = false,
+                                errorMessage = err.message ?: "Unable to open database",
+                            ),
+                        )
+                    },
+                )
+            }
+        }
+    }
+
+    fun onSelectSqliteTable(tableName: String) {
+        val inspector = _uiState.value.sqliteInspector ?: return
+        val snapshot = inspector.snapshot ?: return
+        _uiState.update {
+            it.copy(sqliteInspector = inspector.copy(isLoading = true, errorMessage = null))
+        }
+        viewModelScope.launch {
+            val result = filesRepository.readSqliteTableRows(snapshot, tableName)
+            _uiState.update { state ->
+                val current = state.sqliteInspector ?: return@update state
+                result.fold(
+                    onSuccess = { data ->
+                        state.copy(
+                            sqliteInspector = current.copy(
+                                isLoading = false,
+                                selectedTableData = data,
+                                errorMessage = null,
+                            ),
+                        )
+                    },
+                    onFailure = { err ->
+                        state.copy(
+                            sqliteInspector = current.copy(
+                                isLoading = false,
+                                errorMessage = err.message ?: "Unable to read table $tableName",
+                            ),
+                        )
+                    },
+                )
+            }
+        }
+    }
+
+    fun onSqliteBackToTables() {
+        _uiState.update { state ->
+            val current = state.sqliteInspector ?: return@update state
+            state.copy(
+                sqliteInspector = current.copy(
+                    selectedTableData = null,
+                    errorMessage = null,
+                ),
+            )
+        }
+    }
+
+    fun onDismissSqliteInspector() {
+        closeActiveSnapshot()
+        _uiState.update { it.copy(sqliteInspector = null) }
+    }
+
+    private fun closeActiveSnapshot() {
+        val snapshot = _uiState.value.sqliteInspector?.snapshot
+        if (snapshot != null) {
+            filesRepository.closeSqliteSnapshot(snapshot)
+        }
+    }
+
+    override fun onCleared() {
+        closeActiveSnapshot()
     }
 
     fun onEditFile(entry: RootfsEntry) {
@@ -468,6 +589,47 @@ class FilesViewModel(
                 result.fold(
                     onSuccess = { current.copy(userMessage = "Exported ${path.substringAfterLast('/')}") },
                     onFailure = { err -> current.copy(errorMessage = err.message ?: "Export failed") },
+                )
+            }
+        }
+    }
+
+    fun onRequestExportZip(alpinePath: String) {
+        val normalized = alpinePath.trimEnd('/').ifEmpty { "/" }
+        val baseName = if (normalized == "/") "alpine-root" else normalized.substringAfterLast('/')
+        _uiState.update {
+            it.copy(
+                exportZipPathPending = normalized,
+                launchZipExportEvent = "$baseName.zip",
+            )
+        }
+    }
+
+    fun onZipExportLaunchConsumed() {
+        _uiState.update { it.copy(launchZipExportEvent = null) }
+    }
+
+    fun onExportZipToUri(uri: Uri?) {
+        val path = _uiState.value.exportZipPathPending
+        _uiState.update { it.copy(exportZipPathPending = null) }
+        if (uri == null || path == null) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true) }
+            val result = filesRepository.exportFolderAsZipToUri(path, uri)
+            _uiState.update { current ->
+                result.fold(
+                    onSuccess = { count ->
+                        current.copy(
+                            isLoading = false,
+                            userMessage = "Exported $count file(s) as ZIP",
+                        )
+                    },
+                    onFailure = { err ->
+                        current.copy(
+                            isLoading = false,
+                            errorMessage = err.message ?: "ZIP export failed",
+                        )
+                    },
                 )
             }
         }

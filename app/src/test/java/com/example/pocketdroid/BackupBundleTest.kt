@@ -187,4 +187,37 @@ class BackupBundleTest {
         assertTrue(summary.contains("Webhook URL set"))
         assertTrue(summary.contains("Modules: n8n"))
     }
+
+    @Test
+    fun backupOperationsBackwardCompatibleWithLogsInMemoryOnly() {
+        val legacyJson = """
+            {
+              "formatVersion": 1,
+              "createdAtIso": "2026-12-20T00:00:00Z",
+              "appVersionName": "1.0.3",
+              "includesN8nData": true,
+              "operations": {
+                "startOnBoot": true,
+                "onlyWhileCharging": false,
+                "nodeMaxOldSpaceMb": 1024,
+                "allowLanAccess": true,
+                "webhookBaseUrl": ""
+              }
+            }
+        """.trimIndent()
+        val decoded = BackupBundle.decodeManifest(legacyJson)
+        val ops = requireNotNull(decoded.operations)
+        assertFalse(ops.logsInMemoryOnly)
+
+        val roundTrip = BackupBundle.decodeManifest(
+            BackupBundle.encodeManifest(
+                decoded.copy(
+                    operations = ops.copy(logsInMemoryOnly = true),
+                )
+            )
+        )
+        val rtOps = requireNotNull(roundTrip.operations)
+        assertTrue(rtOps.logsInMemoryOnly)
+        assertTrue(BackupBundle.formatOperationsSummary(rtOps).contains("RAM-only logs ON"))
+    }
 }

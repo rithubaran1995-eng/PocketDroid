@@ -1,0 +1,7 @@
+Release v1.0.10:
+- Added module start-order dependencies (dependsOn): tunnel apps wait until n8n is healthy and show "Waiting for n8n…".
+- Added 5s batched disk logging (immediate flush on ERROR and service shutdown) plus a "Keep logs in memory only" switch under Settings → Startup & Power to reduce storage wear.
+- Added Android Keystore encryption (AES/GCM) for Cloudflare Named Tunnel tokens (excluded from Android backups) and cleanup of ephemeral token files on stop.
+- Added upfront RAM/CPU estimates on Apps cards.
+- Upgraded File Explorer with folder-as-ZIP export, active-n8n database/config write protection, and a snapshot read-only SQLite viewer.
+- Added optional scheduled Daily/Weekly backups via WorkManager keeping the last 3 backups in a folder you choose.

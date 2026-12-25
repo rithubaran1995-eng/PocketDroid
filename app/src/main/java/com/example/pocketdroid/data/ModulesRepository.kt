@@ -8,6 +8,7 @@ import com.example.pocketdroid.ModuleRegistry
 import com.example.pocketdroid.ModuleStatus
 import com.example.pocketdroid.N8nModule
 import com.example.pocketdroid.SshTunnelModule
+import com.example.pocketdroid.SupervisorService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -29,6 +30,9 @@ data class ModuleInfo(
     val canOpen: Boolean = status == ModuleStatus.RUNNING,
     val publicUrl: String? = null,
     val statusDetail: String? = null,
+    val waitingReason: String? = null,
+    val typicalMemoryLabel: String = "",
+    val typicalCpuLabel: String = "",
 )
 
 data class ModuleInstallProgress(
@@ -61,7 +65,9 @@ class ModulesRepository(
     val installProgress: StateFlow<Map<String, ModuleInstallProgress>> = _installProgress.asStateFlow()
 
     suspend fun refreshModules(): List<ModuleInfo> = withContext(Dispatchers.IO) {
+        val waitingMap = SupervisorService.waitingReasons.value
         val snapshot = ModuleRegistry.modules.map { module ->
+            val waiting = waitingMap[module.id]
             ModuleInfo(
                 id = module.id,
                 displayName = module.displayName,
@@ -71,7 +77,10 @@ class ModulesRepository(
                 isInstalled = module.isInstalled(),
                 canOpen = module.canOpenInBrowser(),
                 publicUrl = module.publicUrl,
-                statusDetail = module.statusDetail,
+                statusDetail = waiting ?: module.statusDetail,
+                waitingReason = waiting,
+                typicalMemoryLabel = module.typicalMemoryLabel,
+                typicalCpuLabel = module.typicalCpuLabel,
             )
         }
         _modules.value = snapshot

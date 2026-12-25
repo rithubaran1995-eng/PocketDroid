@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.BatterySaver
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Terminal
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -42,6 +44,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -52,7 +55,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.pocketdroid.data.BackupBundle
 import com.example.pocketdroid.data.BackupFormat
+import com.example.pocketdroid.data.BackupSchedule
 import com.example.pocketdroid.data.RuntimePathsInfo
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import com.example.pocketdroid.ui.components.BadgeTone
 import com.example.pocketdroid.ui.components.ErrorBanner
 import com.example.pocketdroid.ui.components.LabeledSwitchRow
@@ -94,6 +101,20 @@ fun SettingsRoute(
         }
     }
 
+    val backupFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree(),
+    ) { uri ->
+        if (uri != null) {
+            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, flags) }
+            val label = uri.lastPathSegment
+                ?.substringAfter(':')
+                ?.ifBlank { null }
+                ?: uri.toString()
+            viewModel.onBackupFolderSelected(uri, label)
+        }
+    }
+
     LaunchedEffect(uiState.requestBatterySettingsEvent) {
         if (uiState.requestBatterySettingsEvent) {
             context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
@@ -119,6 +140,9 @@ fun SettingsRoute(
         uiState = uiState,
         onStartOnBootChanged = viewModel::onStartOnBootChanged,
         onOnlyWhileChargingChanged = viewModel::onOnlyWhileChargingChanged,
+        onLogsInMemoryOnlyChanged = viewModel::onLogsInMemoryOnlyChanged,
+        onBackupScheduleChanged = viewModel::onBackupScheduleChanged,
+        onChooseBackupFolder = { backupFolderLauncher.launch(null) },
         onDeveloperModeChanged = viewModel::onDeveloperModeChanged,
         onAllowLanAccessChanged = viewModel::onAllowLanAccessChanged,
         onWebhookUrlDraftChanged = viewModel::onWebhookUrlDraftChanged,
@@ -161,6 +185,9 @@ fun SettingsContent(
     onRequestBatterySettings: () -> Unit,
     onCopyAdbCommand: () -> Unit,
     modifier: Modifier = Modifier,
+    onLogsInMemoryOnlyChanged: (Boolean) -> Unit = {},
+    onBackupScheduleChanged: (BackupSchedule) -> Unit = {},
+    onChooseBackupFolder: () -> Unit = {},
     onDeveloperModeChanged: (Boolean) -> Unit = {},
     onAllowLanAccessChanged: (Boolean) -> Unit = {},
     onWebhookUrlDraftChanged: (String) -> Unit = {},
@@ -214,6 +241,13 @@ fun SettingsContent(
                     checked = uiState.onlyWhileCharging,
                     onCheckedChange = onOnlyWhileChargingChanged,
                     switchContentDescription = "Run only while charging",
+                )
+                LabeledSwitchRow(
+                    title = "Keep logs in memory only",
+                    subtitle = "Reduces phone storage wear during 24/7 hosting. Logs still show live while the app runs.",
+                    checked = uiState.logsInMemoryOnly,
+                    onCheckedChange = onLogsInMemoryOnlyChanged,
+                    switchContentDescription = "Keep logs in memory only",
                 )
                 OutlinedActionButton(
                     text = if (uiState.batteryOptExempt) {
@@ -379,6 +413,46 @@ fun SettingsContent(
                         text = uiState.lastRestoreSummary,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Text(
+                    text = "Automatic Backups",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = "Automatically saves a backup when battery is not low and keeps the last 3 copies.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    BackupSchedule.entries.forEach { schedule ->
+                        FilterChip(
+                            selected = uiState.backupSchedule == schedule,
+                            onClick = { onBackupScheduleChanged(schedule) },
+                            label = { Text(text = schedule.label) },
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        )
+                    }
+                }
+                OutlinedActionButton(
+                    text = if (uiState.backupFolderLabel != null) {
+                        "Folder: ${uiState.backupFolderLabel}"
+                    } else {
+                        "Choose backup folder"
+                    },
+                    onClick = onChooseBackupFolder,
+                    icon = Icons.Outlined.FolderOpen,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (uiState.lastAutoBackupAtMs > 0L) {
+                    val fmt = remember { SimpleDateFormat("MMM d, yyyy HH:mm", Locale.US) }
+                    Text(
+                        text = "Last auto-backup: ${fmt.format(Date(uiState.lastAutoBackupAtMs))}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
@@ -605,6 +679,9 @@ private fun SettingsEverydayPreview() {
                 developerMode = false,
                 startOnBoot = true,
                 onlyWhileCharging = false,
+                logsInMemoryOnly = false,
+                backupSchedule = BackupSchedule.DAILY,
+                backupFolderLabel = "PocketDroidBackups",
                 allowLanAccess = true,
                 batteryOptExempt = true,
             ),

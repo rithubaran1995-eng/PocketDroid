@@ -1,5 +1,6 @@
 package com.example.pocketdroid.runtime
 
+import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -7,6 +8,8 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.file.Files
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 data class RootfsEntry(
     val name: String,
@@ -47,6 +50,7 @@ object NioLinkProbe : LinkProbe {
 class RootfsFileManager(
     val rootfsDir: File,
     private val linkProbe: LinkProbe = NioLinkProbe,
+    private val isN8nRunning: () -> Boolean = { false },
 ) {
     private val rootCanonical: File by lazy { rootfsDir.canonicalFile }
     private val rootCanonicalPrefix: String by lazy {
@@ -204,6 +208,9 @@ class RootfsFileManager(
         }
         val trimmed = newName.trim()
         validateSingleName(trimmed)
+        assertNotActiveN8nFile(normalized)
+        val destinationAlpinePath = joinAlpinePath(parentAlpinePath(normalized), trimmed)
+        assertNotActiveN8nFile(destinationAlpinePath)
         val source = resolveSafeNoFollowLeaf(normalized)
         if (!source.exists() && linkProbe.readLinkTarget(source) == null) {
             throw IOException("Item does not exist: $normalized")
@@ -217,7 +224,7 @@ class RootfsFileManager(
         if (!source.renameTo(target)) {
             throw IOException("Failed to rename '${source.name}' to '$trimmed'.")
         }
-        joinAlpinePath(parentAlpinePath(normalized), trimmed)
+        destinationAlpinePath
     }
 
     fun delete(alpinePath: String): Result<Unit> = runCatching {
@@ -225,6 +232,7 @@ class RootfsFileManager(
         if (normalized == "/") {
             throw SecurityException("Refusing to delete the Alpine root directory '/'.")
         }
+        assertNotActiveN8nFile(normalized)
         val target = resolveSafeNoFollowLeaf(normalized)
         if (!target.exists() && linkProbe.readLinkTarget(target) == null) {
             throw IOException("Item does not exist: $normalized")
@@ -283,6 +291,7 @@ class RootfsFileManager(
 
     fun writeTextFile(alpinePath: String, content: String): Result<Unit> = runCatching {
         val normalized = normalizeAlpinePath(alpinePath)
+        assertNotActiveN8nFile(normalized)
         val target = resolveSafe(normalized)
         if (target.isDirectory) {
             throw IOException("Cannot overwrite directory: $normalized")
@@ -343,6 +352,8 @@ class RootfsFileManager(
     ): Result<String> = runCatching {
         val trimmed = fileName.trim()
         validateSingleName(trimmed)
+        val destinationAlpinePath = joinAlpinePath(parentAlpinePath, trimmed)
+        assertNotActiveN8nFile(destinationAlpinePath)
         val parentHost = resolveSafe(parentAlpinePath)
         if (!parentHost.isDirectory) {
             throw IOException("Destination is not a directory: $parentAlpinePath")
@@ -386,6 +397,75 @@ class RootfsFileManager(
         }
     }
 
+    /**
+     * Exports a jailed Alpine folder as a ZIP stream, preserving relative paths
+     * under the folder name and safely skipping symbolic links.
+     */
+    fun exportDirectoryAsZip(
+        alpinePath: String,
+        output: OutputStream,
+    ): Result<Int> = runCatching {
+        val normalized = normalizeAlpinePath(alpinePath)
+        val dir = resolveSafe(normalized)
+        if (!dir.exists()) {
+            throw IOException("Folder does not exist: $normalized")
+        }
+        if (!dir.isDirectory) {
+            throw IOException("Not a folder: $normalized")
+        }
+        val rootEntryName = if (normalized == "/") "alpine-root" else dir.name
+        var fileCount = 0
+        ZipOutputStream(BufferedOutputStream(output)).use { zip ->
+            fileCount = addDirectoryToZip(
+                zip = zip,
+                dir = dir,
+                relativePrefix = rootEntryName,
+            )
+        }
+        fileCount
+    }
+
+    private fun addDirectoryToZip(
+        zip: ZipOutputStream,
+        dir: File,
+        relativePrefix: String,
+    ): Int {
+        val children = dir.listFiles()?.sortedBy { it.name.lowercase() } ?: return 0
+        var count = 0
+        var wroteAnyChild = false
+        for (child in children) {
+            // Never follow symlinks when exporting to ZIP.
+            if (linkProbe.readLinkTarget(child) != null) continue
+            val entryPath = "$relativePrefix/${child.name}"
+            if (child.isDirectory) {
+                wroteAnyChild = true
+                count += addDirectoryToZip(zip, child, entryPath)
+            } else if (child.isFile) {
+                wroteAnyChild = true
+                val entry = ZipEntry(entryPath).apply {
+                    time = child.lastModified()
+                }
+                zip.putNextEntry(entry)
+                FileInputStream(child).use { input ->
+                    input.copyTo(zip, bufferSize = IO_BUFFER_SIZE)
+                }
+                zip.closeEntry()
+                count += 1
+            }
+        }
+        if (!wroteAnyChild) {
+            zip.putNextEntry(ZipEntry("$relativePrefix/"))
+            zip.closeEntry()
+        }
+        return count
+    }
+
+    private fun assertNotActiveN8nFile(normalizedAlpinePath: String) {
+        if (isProtectedLiveN8nPath(normalizedAlpinePath) && isN8nRunning()) {
+            throw IOException(ACTIVE_N8N_WRITE_ERROR)
+        }
+    }
+
     private fun assertNoParentTraversal(normalizedPath: String) {
         if (normalizedPath.split('/').any { it == ".." }) {
             throw SecurityException("Blocked path traversal attempt: $normalizedPath")
@@ -411,8 +491,26 @@ class RootfsFileManager(
 
     companion object {
         const val MAX_TEXT_FILE_BYTES = 512L * 1024L
+        const val ACTIVE_N8N_WRITE_ERROR = "Stop n8n before modifying its database or config"
         private const val IO_BUFFER_SIZE = 16 * 1024
         private val MULTI_SLASH_REGEX = Regex("/+")
+
+        internal fun isProtectedLiveN8nPath(rawPath: String): Boolean {
+            val normalized = rawPath.trim().replace('\\', '/').replace(MULTI_SLASH_REGEX, "/").let {
+                val withSlash = if (it.startsWith('/')) it else "/$it"
+                if (withSlash.length > 1) withSlash.trimEnd('/') else "/"
+            }
+            return normalized == "/root/.n8n" ||
+                normalized == "/root/.n8n/.n8n" ||
+                normalized == "/root/.n8n/.n8n/config" ||
+                normalized == "/root/.n8n/.n8n/database.sqlite" ||
+                normalized.startsWith("/root/.n8n/.n8n/database.sqlite-") ||
+                normalized.startsWith("/root/.n8n/.n8n/database.sqlite.") ||
+                normalized == "/root/.n8n/config" ||
+                normalized == "/root/.n8n/database.sqlite" ||
+                normalized.startsWith("/root/.n8n/database.sqlite-") ||
+                normalized.startsWith("/root/.n8n/database.sqlite.")
+        }
 
         val QUICK_JUMP_PATHS: List<String> = listOf(
             "/root",

@@ -14,6 +14,10 @@ class SshTunnelModule : Module {
     override val displayName: String = "SSH Tunnel"
     override val defaultEnabled: Boolean = false
     override val startupGraceMs: Long = STARTUP_GRACE_MS
+    override val typicalMemoryLabel: String = "~45 MB RAM"
+    override val typicalCpuLabel: String = "Low CPU"
+    override val dependsOn: List<String>
+        get() = if (port == N8nModule.DEFAULT_PORT) listOf(N8nModule.MODULE_ID) else emptyList()
 
     override val port: Int
         get() = preferences?.sshTunnelTargetPort ?: N8nModule.DEFAULT_PORT

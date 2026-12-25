@@ -3,16 +3,29 @@ package com.example.pocketdroid
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
+import com.example.pocketdroid.data.BackupSchedule
+import com.example.pocketdroid.security.SecretStore
 
 class AppPreferences internal constructor(
     private val prefs: SharedPreferences,
+    private val secretStore: SecretStore? = null,
 ) {
     constructor(context: Context) : this(
-        context.applicationContext.getSharedPreferences(
+        prefs = context.applicationContext.getSharedPreferences(
             PREFS_NAME,
-            Context.MODE_PRIVATE
-        )
+            Context.MODE_PRIVATE,
+        ),
+        secretStore = SecretStore(context.applicationContext),
     )
+
+    init {
+        // One-time automatic migration of plaintext Cloudflare token into Keystore storage.
+        secretStore?.migrateLegacySecret(
+            key = SecretStore.KEY_CLOUDFLARED_TOKEN,
+            legacyRead = { prefs.getString(KEY_CLOUDFLARED_TOKEN, "") ?: "" },
+            legacyClear = { prefs.edit { remove(KEY_CLOUDFLARED_TOKEN) } },
+        )
+    }
 
     var startOnBoot: Boolean
         get() = prefs.getBoolean(KEY_START_ON_BOOT, false)
@@ -35,8 +48,26 @@ class AppPreferences internal constructor(
         set(value) = prefs.edit { putString(KEY_WEBHOOK_BASE_URL, value.trim()) }
 
     var cloudflaredToken: String
-        get() = prefs.getString(KEY_CLOUDFLARED_TOKEN, "") ?: ""
-        set(value) = prefs.edit { putString(KEY_CLOUDFLARED_TOKEN, value.trim()) }
+        get() {
+            val store = secretStore
+            return if (store != null) {
+                store.getSecret(SecretStore.KEY_CLOUDFLARED_TOKEN) ?: ""
+            } else {
+                prefs.getString(KEY_CLOUDFLARED_TOKEN, "") ?: ""
+            }
+        }
+        set(value) {
+            val trimmed = value.trim()
+            val store = secretStore
+            if (store != null) {
+                store.putSecret(SecretStore.KEY_CLOUDFLARED_TOKEN, trimmed)
+                if (prefs.contains(KEY_CLOUDFLARED_TOKEN)) {
+                    prefs.edit { remove(KEY_CLOUDFLARED_TOKEN) }
+                }
+            } else {
+                prefs.edit { putString(KEY_CLOUDFLARED_TOKEN, trimmed) }
+            }
+        }
 
     var cloudflaredTargetPort: Int
         get() = prefs.getInt(KEY_CLOUDFLARED_TARGET_PORT, N8nModule.DEFAULT_PORT)
@@ -54,6 +85,30 @@ class AppPreferences internal constructor(
     var developerMode: Boolean
         get() = prefs.getBoolean(KEY_DEVELOPER_MODE, false)
         set(value) = prefs.edit { putBoolean(KEY_DEVELOPER_MODE, value) }
+
+    var logsInMemoryOnly: Boolean
+        get() = prefs.getBoolean(KEY_LOGS_IN_MEMORY_ONLY, false)
+        set(value) = prefs.edit { putBoolean(KEY_LOGS_IN_MEMORY_ONLY, value) }
+
+    var backupSchedule: BackupSchedule
+        get() = BackupSchedule.fromStorageValue(prefs.getString(KEY_BACKUP_SCHEDULE, BackupSchedule.OFF.name))
+        set(value) = prefs.edit { putString(KEY_BACKUP_SCHEDULE, value.name) }
+
+    var backupFolderUri: String?
+        get() = prefs.getString(KEY_BACKUP_FOLDER_URI, null)?.takeIf { it.isNotBlank() }
+        set(value) = prefs.edit {
+            if (value.isNullOrBlank()) remove(KEY_BACKUP_FOLDER_URI) else putString(KEY_BACKUP_FOLDER_URI, value)
+        }
+
+    var backupFolderLabel: String?
+        get() = prefs.getString(KEY_BACKUP_FOLDER_LABEL, null)?.takeIf { it.isNotBlank() }
+        set(value) = prefs.edit {
+            if (value.isNullOrBlank()) remove(KEY_BACKUP_FOLDER_LABEL) else putString(KEY_BACKUP_FOLDER_LABEL, value)
+        }
+
+    var lastAutoBackupAtMs: Long
+        get() = prefs.getLong(KEY_LAST_AUTO_BACKUP_AT_MS, 0L)
+        set(value) = prefs.edit { putLong(KEY_LAST_AUTO_BACKUP_AT_MS, value) }
 
     var alpineVersion: String?
         get() = prefs.getString(KEY_ALPINE_VERSION, null)
@@ -84,6 +139,11 @@ class AppPreferences internal constructor(
         private const val KEY_SSH_TUNNEL_TARGET_PORT = "ssh_tunnel_target_port"
         private const val KEY_ALPINE_VERSION = "alpine_version"
         private const val KEY_DEVELOPER_MODE = "developer_mode"
+        private const val KEY_LOGS_IN_MEMORY_ONLY = "logs_in_memory_only"
+        private const val KEY_BACKUP_SCHEDULE = "backup_schedule"
+        private const val KEY_BACKUP_FOLDER_URI = "backup_folder_uri"
+        private const val KEY_BACKUP_FOLDER_LABEL = "backup_folder_label"
+        private const val KEY_LAST_AUTO_BACKUP_AT_MS = "last_auto_backup_at_ms"
         private const val KEY_MODULE_ENABLED_PREFIX = "module_enabled_"
         private const val DEFAULT_NODE_MAX_OLD_SPACE_MB = 1024
     }

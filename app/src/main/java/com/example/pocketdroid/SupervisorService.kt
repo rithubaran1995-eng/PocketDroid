@@ -155,6 +155,8 @@ class SupervisorService : Service() {
         watchStates.clear()
         manuallyStartedIds.clear()
         manuallyStoppedIds.clear()
+        _waitingReasons.value = emptyMap()
+        LogStore.flushFileLogger()
 
         super.onDestroy()
     }
@@ -236,6 +238,17 @@ class SupervisorService : Service() {
             logWarn("Skipping module ${module.id}: not installed")
             return
         }
+        val missingDeps = unresolvedDependencies(module, ModuleRegistry::findById)
+        if (missingDeps.isNotEmpty()) {
+            val detail = waitingDetailFor(missingDeps) ?: "Waiting for prerequisite…"
+            val prev = _waitingReasons.value[module.id]
+            if (prev != detail) {
+                logInfo("Module ${module.id} deferred: $detail")
+                updateWaitingReason(module.id, detail)
+            }
+            return
+        }
+        updateWaitingReason(module.id, null)
         val now = SystemClock.elapsedRealtime()
         val state = watchStates.getOrPut(module.id) { ModuleWatchState() }
         try {
@@ -275,6 +288,7 @@ class SupervisorService : Service() {
                 startedModuleIds.remove(module.id)
             }
             watchStates.remove(module.id)
+            updateWaitingReason(module.id, null)
         }
     }
 
@@ -369,6 +383,20 @@ class SupervisorService : Service() {
             }
 
             // Process is not alive.
+            val missingDeps = unresolvedDependencies(module, ModuleRegistry::findById)
+            if (missingDeps.isNotEmpty()) {
+                val detail = waitingDetailFor(missingDeps) ?: "Waiting for prerequisite…"
+                val prev = _waitingReasons.value[module.id]
+                if (prev != detail) {
+                    logInfo("Module ${module.id} deferred: $detail")
+                    updateWaitingReason(module.id, detail)
+                }
+                continue
+            }
+            if (_waitingReasons.value.containsKey(module.id)) {
+                updateWaitingReason(module.id, null)
+            }
+
             if (!state.waitingForRestart) {
                 recordFailure(module, state, now, "process exited unexpectedly")
                 if (state.crashLoopFailed) continue
@@ -561,6 +589,31 @@ class SupervisorService : Service() {
 
         private val _isRunning = MutableStateFlow(false)
         val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
+
+        private val _waitingReasons = MutableStateFlow<Map<String, String>>(emptyMap())
+        val waitingReasons: StateFlow<Map<String, String>> = _waitingReasons.asStateFlow()
+
+        private fun updateWaitingReason(moduleId: String, reason: String?) {
+            val current = _waitingReasons.value
+            if (reason == null) {
+                if (moduleId in current) {
+                    _waitingReasons.value = current - moduleId
+                }
+            } else if (current[moduleId] != reason) {
+                _waitingReasons.value = current + (moduleId to reason)
+            }
+        }
+
+        internal fun unresolvedDependencies(
+            module: Module,
+            findModule: (String) -> Module?,
+        ): List<Module> = module.dependsOn.mapNotNull { depId ->
+            val dep = findModule(depId) ?: return@mapNotNull null
+            if (dep.isHealthy()) null else dep
+        }
+
+        internal fun waitingDetailFor(missing: List<Module>): String? =
+            if (missing.isEmpty()) null else "Waiting for ${missing.joinToString(", ") { it.displayName }}…"
 
         internal fun computeBackoffMs(attempts: Int): Long {
             val safeAttempts = attempts.coerceAtLeast(0).coerceAtMost(MAX_BACKOFF_EXPONENT)

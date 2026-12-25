@@ -1,6 +1,8 @@
 package com.example.pocketdroid.data
 
+import android.content.Context
 import com.example.pocketdroid.AppPreferences
+import com.example.pocketdroid.LogStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -14,11 +16,17 @@ data class AppSettings(
     val allowLanAccess: Boolean = true,
     val webhookBaseUrl: String = "",
     val developerMode: Boolean = false,
+    val logsInMemoryOnly: Boolean = false,
+    val backupSchedule: BackupSchedule = BackupSchedule.OFF,
+    val backupFolderUri: String? = null,
+    val backupFolderLabel: String? = null,
+    val lastAutoBackupAtMs: Long = 0L,
 )
 
 class SettingsRepository(
     private val preferences: AppPreferences,
     private val supervisorRepository: SupervisorRepository,
+    private val appContext: Context? = null,
 ) {
     private val _settings = MutableStateFlow(readCurrentSettings())
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
@@ -54,6 +62,33 @@ class SettingsRepository(
         _settings.value = readCurrentSettings()
     }
 
+    suspend fun setLogsInMemoryOnly(enabled: Boolean) = withContext(Dispatchers.IO) {
+        preferences.logsInMemoryOnly = enabled
+        LogStore.setFileLoggingMemoryOnly(enabled)
+        _settings.value = readCurrentSettings()
+    }
+
+    suspend fun setBackupSchedule(schedule: BackupSchedule) = withContext(Dispatchers.IO) {
+        preferences.backupSchedule = schedule
+        appContext?.let {
+            ScheduledBackupScheduler.sync(it, schedule, preferences.backupFolderUri)
+        }
+        _settings.value = readCurrentSettings()
+    }
+
+    suspend fun setBackupFolder(uriString: String?, displayLabel: String?) = withContext(Dispatchers.IO) {
+        preferences.backupFolderUri = uriString
+        preferences.backupFolderLabel = displayLabel
+        appContext?.let {
+            ScheduledBackupScheduler.sync(it, preferences.backupSchedule, uriString)
+        }
+        _settings.value = readCurrentSettings()
+    }
+
+    suspend fun refreshFromPreferences() = withContext(Dispatchers.IO) {
+        _settings.value = readCurrentSettings()
+    }
+
     suspend fun readOperations(enabledModules: Map<String, Boolean>): BackupOperations = withContext(Dispatchers.IO) {
         BackupOperations(
             startOnBoot = preferences.startOnBoot,
@@ -62,6 +97,7 @@ class SettingsRepository(
             allowLanAccess = preferences.allowLanAccess,
             webhookBaseUrl = preferences.webhookBaseUrl,
             developerMode = preferences.developerMode,
+            logsInMemoryOnly = preferences.logsInMemoryOnly,
             enabledModules = enabledModules,
         )
     }
@@ -73,6 +109,8 @@ class SettingsRepository(
         preferences.allowLanAccess = operations.allowLanAccess
         preferences.webhookBaseUrl = operations.webhookBaseUrl.trim()
         preferences.developerMode = operations.developerMode
+        preferences.logsInMemoryOnly = operations.logsInMemoryOnly
+        LogStore.setFileLoggingMemoryOnly(operations.logsInMemoryOnly)
         _settings.value = readCurrentSettings()
         supervisorRepository.reloadConfig()
     }
@@ -84,5 +122,10 @@ class SettingsRepository(
         allowLanAccess = preferences.allowLanAccess,
         webhookBaseUrl = preferences.webhookBaseUrl,
         developerMode = preferences.developerMode,
+        logsInMemoryOnly = preferences.logsInMemoryOnly,
+        backupSchedule = preferences.backupSchedule,
+        backupFolderUri = preferences.backupFolderUri,
+        backupFolderLabel = preferences.backupFolderLabel,
+        lastAutoBackupAtMs = preferences.lastAutoBackupAtMs,
     )
 }

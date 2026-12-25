@@ -24,6 +24,12 @@ interface Module {
         get() = null
     val startupGraceMs: Long
         get() = DEFAULT_STARTUP_GRACE_MS
+    val dependsOn: List<String>
+        get() = emptyList()
+    val typicalMemoryLabel: String
+        get() = "~100 MB RAM"
+    val typicalCpuLabel: String
+        get() = "Low CPU"
 
     fun init(context: Context) {}
 

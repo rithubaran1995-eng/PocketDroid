@@ -3,9 +3,14 @@ package com.example.pocketdroid.data
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import com.example.pocketdroid.ModuleRegistry
+import com.example.pocketdroid.N8nModule
 import com.example.pocketdroid.runtime.RootfsEntry
 import com.example.pocketdroid.runtime.RootfsFileManager
 import com.example.pocketdroid.runtime.RuntimePaths
+import com.example.pocketdroid.runtime.SqliteInspector
+import com.example.pocketdroid.runtime.SqliteSnapshot
+import com.example.pocketdroid.runtime.SqliteTableData
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
@@ -13,9 +18,13 @@ import java.io.IOException
 class FilesRepository(
     context: Context,
     private val paths: RuntimePaths = RuntimePaths(context),
-    private val fileManager: RootfsFileManager = RootfsFileManager(paths.rootfsDir),
+    private val fileManager: RootfsFileManager = RootfsFileManager(
+        rootfsDir = paths.rootfsDir,
+        isN8nRunning = { ModuleRegistry.findById(N8nModule.MODULE_ID)?.isRunning() == true },
+    ),
 ) {
-    private val contentResolver = context.applicationContext.contentResolver
+    private val appContext = context.applicationContext
+    private val contentResolver = appContext.contentResolver
 
     fun isRootfsReady(): Boolean = paths.isRootfsInstalled()
 
@@ -85,6 +94,42 @@ class FilesRepository(
         stream.use { output ->
             fileManager.exportToStream(alpinePath, output)
         }
+    }
+
+    suspend fun exportFolderAsZipToUri(
+        alpinePath: String,
+        uri: Uri,
+    ): Result<Int> = withContext(Dispatchers.IO) {
+        val stream = contentResolver.openOutputStream(uri, "wt")
+            ?: return@withContext Result.failure(IOException("Unable to open destination ZIP file"))
+        stream.use { output ->
+            fileManager.exportDirectoryAsZip(alpinePath, output)
+        }
+    }
+
+    suspend fun openSqliteSnapshot(alpinePath: String): Result<SqliteSnapshot> = withContext(Dispatchers.IO) {
+        runCatching {
+            val hostFile = fileManager.resolveSafe(alpinePath)
+            SqliteInspector.openSnapshot(
+                sourceFile = hostFile,
+                cacheBaseDir = appContext.cacheDir,
+                displayName = hostFile.name,
+            )
+        }
+    }
+
+    suspend fun readSqliteTableRows(
+        snapshot: SqliteSnapshot,
+        tableName: String,
+        limit: Int = SqliteInspector.DEFAULT_ROW_LIMIT,
+    ): Result<SqliteTableData> = withContext(Dispatchers.IO) {
+        runCatching {
+            SqliteInspector.readTableRows(snapshot, tableName, limit)
+        }
+    }
+
+    fun closeSqliteSnapshot(snapshot: SqliteSnapshot?) {
+        SqliteInspector.closeSnapshot(snapshot)
     }
 
     private fun resolveDisplayName(uri: Uri): String? {

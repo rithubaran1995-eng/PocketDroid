@@ -2,6 +2,7 @@ package com.example.pocketdroid.data
 
 import android.content.Context
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.util.Log
 import com.example.pocketdroid.LogStore
@@ -170,6 +171,131 @@ class RuntimeRepository(
             Result.failure(IOException(detail, e))
         } finally {
             if (tempArchive.exists()) tempArchive.delete()
+        }
+    }
+
+    suspend fun exportFullBackupToTree(
+        treeUri: Uri,
+        maxKeep: Int = ScheduledBackupScheduler.MAX_BACKUPS_TO_KEEP,
+    ): Result<BackupSummary> = withContext(Dispatchers.IO) {
+        val tempArchive = File(appContext.cacheDir, AUTO_EXPORT_TEMP_FILE_NAME)
+        try {
+            val n8nDir = File(paths.rootfsDir, N8N_DATA_REL_PATH)
+            val hasN8nData = n8nDir.exists() && n8nDir.isDirectory
+            val enabledModules = ModuleRegistry.modules.associate { module ->
+                module.id to ModuleRegistry.isEnabled(module.id)
+            }
+            val operations = settingsRepository.readOperations(enabledModules)
+            val manifest = BackupManifest(
+                formatVersion = BackupBundle.CURRENT_FORMAT_VERSION,
+                createdAtIso = BackupBundle.buildIsoTimestamp(),
+                appVersionName = readAppVersionName(),
+                alpineVersion = paths.installedAlpineVersion(),
+                n8nVersion = if (hasN8nData) N8nModule.N8N_VERSION else null,
+                includesN8nData = hasN8nData,
+                operations = operations,
+            )
+            val manifestBytes = BackupBundle.encodeManifest(manifest).toByteArray(Charsets.UTF_8)
+
+            val entryCount = if (hasN8nData) {
+                TarGzArchiver.archiveDirectory(
+                    sourceDir = n8nDir,
+                    outputFile = tempArchive,
+                    excludeDirNames = BACKUP_EXCLUDE_DIRS,
+                    rootPrefix = BackupBundle.DATA_ROOT_PREFIX,
+                    extraEntries = mapOf(BackupBundle.MANIFEST_ENTRY_NAME to manifestBytes),
+                )
+            } else {
+                val emptyDir = File(appContext.cacheDir, "empty-auto-backup-dir").apply {
+                    deleteRecursively()
+                    mkdirs()
+                }
+                try {
+                    TarGzArchiver.archiveDirectory(
+                        sourceDir = emptyDir,
+                        outputFile = tempArchive,
+                        extraEntries = mapOf(BackupBundle.MANIFEST_ENTRY_NAME to manifestBytes),
+                    )
+                } finally {
+                    emptyDir.deleteRecursively()
+                }
+            }
+
+            val parentDocId = DocumentsContract.getTreeDocumentId(treeUri)
+            val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocId)
+            val fileName = BackupBundle.buildBackupFileName()
+            val targetDocUri = DocumentsContract.createDocument(
+                appContext.contentResolver,
+                parentDocUri,
+                "application/gzip",
+                fileName,
+            ) ?: throw IOException("Unable to create backup file in selected folder")
+
+            val outputStream = appContext.contentResolver.openOutputStream(targetDocUri, "wt")
+                ?: throw IOException("Unable to open destination backup file")
+            outputStream.use { out ->
+                FileInputStream(tempArchive).use { input ->
+                    input.copyTo(out)
+                }
+                out.flush()
+            }
+
+            pruneOldBackupsInTree(treeUri, maxKeep.coerceAtLeast(1))
+
+            val sizeBytes = tempArchive.length()
+            val sizeKb = (sizeBytes / 1024L).coerceAtLeast(1L)
+            LogStore.append(
+                TAG,
+                "Exported backup (scheduled, $entryCount entries, $sizeKb KB) to $fileName",
+                LogStore.Level.INFO,
+            )
+            Result.success(
+                BackupSummary(
+                    fileName = fileName,
+                    entryCount = entryCount,
+                    archiveSizeBytes = sizeBytes,
+                    destinationLabel = fileName,
+                )
+            )
+        } catch (e: Exception) {
+            val detail = "${e::class.java.simpleName}: ${e.message ?: "unknown error"}"
+            Log.e(TAG, "Scheduled backup failed: $detail", e)
+            LogStore.append(TAG, "Scheduled backup failed: $detail", LogStore.Level.ERROR)
+            Result.failure(IOException(detail, e))
+        } finally {
+            if (tempArchive.exists()) tempArchive.delete()
+        }
+    }
+
+    private fun pruneOldBackupsInTree(treeUri: Uri, maxKeep: Int) {
+        try {
+            val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, treeDocId)
+            val projection = arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            )
+            val backups = mutableListOf<Pair<String, String>>()
+            appContext.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    val docId = cursor.getString(0) ?: continue
+                    val name = cursor.getString(1) ?: continue
+                    if (name.startsWith("pocketdroid-backup-") && name.endsWith(".tar.gz")) {
+                        backups.add(docId to name)
+                    }
+                }
+            }
+            // Filenames contain ISO-sortable yyyyMMdd-HHmmss timestamps.
+            val sortedOldestFirst = backups.sortedBy { it.second }
+            val excessCount = sortedOldestFirst.size - maxKeep
+            if (excessCount > 0) {
+                for ((docId, _) in sortedOldestFirst.take(excessCount)) {
+                    val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                    runCatching { DocumentsContract.deleteDocument(appContext.contentResolver, docUri) }
+                }
+            }
+        } catch (_: Exception) {
+            // Best-effort pruning; never fail a completed backup because cleanup failed.
         }
     }
 
@@ -486,6 +612,7 @@ class RuntimeRepository(
         private const val N8N_MARKER_FILE = ".pocketdroid_installed"
         private const val BACKUPS_DIR_NAME = "backups"
         private const val EXPORT_TEMP_FILE_NAME = "pocketdroid-backup-export.tmp.tar.gz"
+        private const val AUTO_EXPORT_TEMP_FILE_NAME = "pocketdroid-backup-auto-export.tmp.tar.gz"
         private const val IMPORT_TEMP_FILE_NAME = "pocketdroid-backup-import.tmp.tar.gz"
         internal val BACKUP_EXCLUDE_DIRS = setOf(".cache")
 

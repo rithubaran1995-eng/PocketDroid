@@ -182,4 +182,67 @@ class RootfsFileManagerTest {
         )
         assertTrue(fallbackFile.canExecute())
     }
+
+    @Test
+    fun exportDirectoryAsZipPreservesTreeAndSkipsSymlinks() {
+        val rootfs = tempFolder.newFolder("rootfs-zip")
+        val workflowDir = File(rootfs, "root/.n8n-files").apply { mkdirs() }
+        val reportsDir = File(workflowDir, "reports").apply { mkdirs() }
+        File(workflowDir, "notes.txt").writeText("hello")
+        File(reportsDir, "data.csv").writeText("a,b\n1,2\n")
+        val linkFile = File(workflowDir, "escape-link")
+        linkFile.writeText("placeholder")
+
+        val fakeProbe = object : LinkProbe {
+            override fun readLinkTarget(file: File): String? {
+                return if (file.name == "escape-link") "/etc/passwd" else null
+            }
+        }
+        val manager = RootfsFileManager(rootfs, linkProbe = fakeProbe)
+        val out = ByteArrayOutputStream()
+        val count = manager.exportDirectoryAsZip("/root/.n8n-files", out).getOrThrow()
+        assertEquals(2, count)
+
+        val entries = mutableMapOf<String, String>()
+        java.util.zip.ZipInputStream(ByteArrayInputStream(out.toByteArray())).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                entries[entry.name] = String(zip.readBytes(), Charsets.UTF_8)
+                zip.closeEntry()
+            }
+        }
+        assertEquals("hello", entries[".n8n-files/notes.txt"])
+        assertEquals("a,b\n1,2\n", entries[".n8n-files/reports/data.csv"])
+        assertFalse(entries.keys.any { it.contains("escape-link") })
+    }
+
+    @Test
+    fun activeN8nDatabaseWriteGuardBlocksWritesOnlyWhileRunning() {
+        val rootfs = tempFolder.newFolder("rootfs-guard")
+        val n8nDir = File(rootfs, "root/.n8n/.n8n").apply { mkdirs() }
+        File(n8nDir, "database.sqlite").writeText("db")
+        File(n8nDir, "database.sqlite-wal").writeText("wal")
+        File(n8nDir, "config").writeText("{}")
+
+        var n8nRunning = true
+        val manager = RootfsFileManager(rootfs, isN8nRunning = { n8nRunning })
+
+        val writeBlocked = manager.writeTextFile("/root/.n8n/.n8n/config", "{\"a\":1}")
+        assertTrue(writeBlocked.isFailure)
+        assertTrue(writeBlocked.exceptionOrNull()?.message?.contains("Stop n8n") == true)
+
+        assertTrue(manager.delete("/root/.n8n/.n8n/database.sqlite").isFailure)
+        assertTrue(manager.rename("/root/.n8n/.n8n/database.sqlite-wal", "bak").isFailure)
+        assertTrue(
+            manager.importFromStream(
+                "/root/.n8n/.n8n",
+                "database.sqlite",
+                ByteArrayInputStream("new".toByteArray()),
+            ).isFailure
+        )
+
+        // Once n8n stops, modifications are permitted again.
+        n8nRunning = false
+        assertTrue(manager.writeTextFile("/root/.n8n/.n8n/config", "{\"ok\":true}").isSuccess)
+    }
 }

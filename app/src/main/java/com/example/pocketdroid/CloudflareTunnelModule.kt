@@ -14,6 +14,10 @@ class CloudflareTunnelModule : Module {
     override val displayName: String = "Cloudflare Tunnel"
     override val defaultEnabled: Boolean = false
     override val startupGraceMs: Long = STARTUP_GRACE_MS
+    override val typicalMemoryLabel: String = "~45–75 MB RAM"
+    override val typicalCpuLabel: String = "Low CPU"
+    override val dependsOn: List<String>
+        get() = if (port == N8nModule.DEFAULT_PORT) listOf(N8nModule.MODULE_ID) else emptyList()
 
     override val port: Int
         get() = preferences?.cloudflaredTargetPort ?: N8nModule.DEFAULT_PORT
@@ -191,6 +195,13 @@ class CloudflareTunnelModule : Module {
         val result = ProcessManager.stop(id)
         quickTunnelUrl = null
         connectionRegistered = false
+        // Always remove ephemeral plaintext token file when stopping the tunnel.
+        paths?.let { runtimePaths ->
+            runCatching {
+                val tokenFile = File(runtimePaths.rootfsDir, TOKEN_FILE_REL_PATH)
+                if (tokenFile.exists()) tokenFile.delete()
+            }
+        }
         if (result.stopped) {
             LogStore.append(TAG, "cloudflared stopped cleanly", LogStore.Level.INFO)
         } else {

@@ -30,15 +30,18 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOff
+import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -104,10 +107,22 @@ fun FilesRoute(
         viewModel.onExportToUri(uri)
     }
 
+    val exportZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip"),
+    ) { uri ->
+        viewModel.onExportZipToUri(uri)
+    }
+
     LaunchedEffect(uiState.launchExportEvent) {
         val suggestedName = uiState.launchExportEvent ?: return@LaunchedEffect
         exportLauncher.launch(suggestedName)
         viewModel.onExportLaunchConsumed()
+    }
+
+    LaunchedEffect(uiState.launchZipExportEvent) {
+        val suggestedName = uiState.launchZipExportEvent ?: return@LaunchedEffect
+        exportZipLauncher.launch(suggestedName)
+        viewModel.onZipExportLaunchConsumed()
     }
 
     LaunchedEffect(uiState.copyTextEvent) {
@@ -143,6 +158,12 @@ fun FilesRoute(
         onRenameEntry = viewModel::onOpenRenameDialog,
         onDeleteEntry = viewModel::onRequestDelete,
         onExportEntry = viewModel::onRequestExport,
+        onExportZipFolder = viewModel::onRequestExportZip,
+        onOpenSqliteInspector = viewModel::onOpenSqliteInspector,
+        onDismissSqlitePrompt = viewModel::onDismissSqlitePrompt,
+        onSelectSqliteTable = viewModel::onSelectSqliteTable,
+        onSqliteBackToTables = viewModel::onSqliteBackToTables,
+        onDismissSqliteInspector = viewModel::onDismissSqliteInspector,
         onCopyPath = { entry -> viewModel.onCopyPath(entry.alpinePath) },
         onShowProperties = viewModel::onShowProperties,
         onDismissProperties = viewModel::onDismissProperties,
@@ -185,6 +206,12 @@ fun FilesContent(
     onImportFile: () -> Unit,
     onDismissError: () -> Unit,
     modifier: Modifier = Modifier,
+    onExportZipFolder: (String) -> Unit = {},
+    onOpenSqliteInspector: (RootfsEntry) -> Unit = {},
+    onDismissSqlitePrompt: () -> Unit = {},
+    onSelectSqliteTable: (String) -> Unit = {},
+    onSqliteBackToTables: () -> Unit = {},
+    onDismissSqliteInspector: () -> Unit = {},
     onSearchQueryChanged: (String) -> Unit = {},
     onShowProperties: (RootfsEntry) -> Unit = {},
     onDismissProperties: () -> Unit = {},
@@ -355,6 +382,16 @@ fun FilesContent(
                             },
                         )
                         DropdownMenuItem(
+                            text = { Text(text = "Export folder as ZIP") },
+                            leadingIcon = {
+                                Icon(Icons.Outlined.FolderZip, contentDescription = null)
+                            },
+                            onClick = {
+                                overflowExpanded = false
+                                onExportZipFolder(uiState.currentPath)
+                            },
+                        )
+                        DropdownMenuItem(
                             text = { Text(text = "Open in Terminal") },
                             leadingIcon = {
                                 Icon(Icons.Outlined.Terminal, contentDescription = null)
@@ -444,6 +481,7 @@ fun FilesContent(
                             onRename = { onRenameEntry(entry) },
                             onDelete = { onDeleteEntry(entry) },
                             onExport = { onExportEntry(entry) },
+                            onExportZip = { onExportZipFolder(entry.alpinePath) },
                             onCopyPath = { onCopyPath(entry) },
                             onProperties = { onShowProperties(entry) },
                         )
@@ -702,6 +740,185 @@ fun FilesContent(
             },
         )
     }
+
+    // SQLite open-mode prompt dialog
+    val sqlitePrompt = uiState.sqlitePromptTarget
+    if (sqlitePrompt != null) {
+        AlertDialog(
+            onDismissRequest = onDismissSqlitePrompt,
+            icon = { Icon(Icons.Outlined.Storage, contentDescription = null) },
+            title = {
+                Text(
+                    text = sqlitePrompt.name,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+            text = {
+                Text(
+                    text = "Open a safe read-only snapshot of this database without modifying or locking the live file, or save a copy to your phone.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { onOpenSqliteInspector(sqlitePrompt) }) {
+                    Text(text = "Browse tables (Read-only)")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = {
+                            onDismissSqlitePrompt()
+                            onExportEntry(sqlitePrompt)
+                        },
+                    ) {
+                        Text(text = "Export")
+                    }
+                    TextButton(onClick = onDismissSqlitePrompt) {
+                        Text(text = "Cancel")
+                    }
+                }
+            },
+        )
+    }
+
+    // Read-only SQLite inspector dialog
+    val sqliteInspector = uiState.sqliteInspector
+    if (sqliteInspector != null) {
+        val tableData = sqliteInspector.selectedTableData
+        AlertDialog(
+            onDismissRequest = onDismissSqliteInspector,
+            title = {
+                Text(
+                    text = if (tableData != null) {
+                        "${tableData.tableName} (read-only)"
+                    } else {
+                        sqliteInspector.fileName
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+            text = {
+                when {
+                    sqliteInspector.isLoading -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                            Text(text = "Reading snapshot…", style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                    sqliteInspector.errorMessage != null -> {
+                        Text(
+                            text = sqliteInspector.errorMessage,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    tableData != null -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = if (tableData.truncated) {
+                                    "Showing first ${tableData.rows.size} rows (truncated)"
+                                } else {
+                                    "${tableData.rows.size} row(s)"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            val horizontalScroll = rememberScrollState()
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 120.dp),
+                            ) {
+                                LazyColumn(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(bottom = 4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    item(key = "header") {
+                                        Row(modifier = Modifier.horizontalScroll(horizontalScroll)) {
+                                            Text(
+                                                text = tableData.columns.joinToString(" | "),
+                                                style = MonospaceBodyStyle.copy(fontWeight = FontWeight.Bold),
+                                                color = MaterialTheme.colorScheme.primary,
+                                            )
+                                        }
+                                        HorizontalDivider()
+                                    }
+                                    items(tableData.rows.size) { index ->
+                                        Row(modifier = Modifier.horizontalScroll(horizontalScroll)) {
+                                            Text(
+                                                text = tableData.rows[index].joinToString(" | "),
+                                                style = MonospaceBodyStyle,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                            )
+                                        }
+                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    else -> {
+                        val tables = sqliteInspector.snapshot?.tables.orEmpty()
+                        if (tables.isEmpty()) {
+                            Text(
+                                text = "No user tables found in this database.",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        } else {
+                            LazyColumn(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                items(tables, key = { it.name }) { table ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .clickable { onSelectSqliteTable(table.name) }
+                                            .padding(horizontal = 4.dp, vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = table.name,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Text(
+                                            text = if (table.rowCount >= 0) "${table.rowCount} rows" else "—",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = onDismissSqliteInspector) {
+                    Text(text = "Close")
+                }
+            },
+            dismissButton = {
+                if (tableData != null) {
+                    TextButton(onClick = onSqliteBackToTables) {
+                        Text(text = "Tables")
+                    }
+                }
+            },
+        )
+    }
 }
 
 @Composable
@@ -751,6 +968,7 @@ private fun FileEntryRow(
     onRename: () -> Unit,
     onDelete: () -> Unit,
     onExport: () -> Unit,
+    onExportZip: () -> Unit,
     onCopyPath: () -> Unit,
     onProperties: () -> Unit,
 ) {
@@ -818,6 +1036,15 @@ private fun FileEntryRow(
                 expanded = menuExpanded,
                 onDismissRequest = { menuExpanded = false },
             ) {
+                if (entry.isDirectory && !entry.isSymlink) {
+                    DropdownMenuItem(
+                        text = { Text(text = "Export folder as ZIP") },
+                        onClick = {
+                            menuExpanded = false
+                            onExportZip()
+                        },
+                    )
+                }
                 if (!entry.isDirectory && !entry.isSymlink) {
                     DropdownMenuItem(
                         text = { Text(text = "Edit") },
