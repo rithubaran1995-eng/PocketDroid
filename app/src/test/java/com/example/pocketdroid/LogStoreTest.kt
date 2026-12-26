@@ -76,4 +76,13 @@ class LogStoreTest {
         assertFalse(stored.contains("SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"))
         assertTrue(stored.contains("[REDACTED]"))
     }
+
+    @Test
+    fun appendAssignsMonotonicUniqueIds() {
+        LogStore.append("Test", "first", timestampMs = 1_000L)
+        LogStore.append("Test", "second", timestampMs = 1_000L)
+        val entries = LogStore.entries.value
+        assertEquals(2, entries.size)
+        assertTrue(entries[1].id > entries[0].id)
+    }
 }

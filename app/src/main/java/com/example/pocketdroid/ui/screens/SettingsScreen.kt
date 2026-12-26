@@ -823,7 +823,8 @@ fun SettingsContent(
                                 text = buildString {
                                     appendLine("nativeLibDir: ${uiState.pathsInfo.nativeLibDir}")
                                     appendLine("rootfsDir: ${uiState.pathsInfo.rootfsDir}")
-                                    append("prootTmpDir: ${uiState.pathsInfo.prootTmpDir}")
+                                    appendLine("prootTmpDir: ${uiState.pathsInfo.prootTmpDir}")
+                                    append("prootShmDir: ${uiState.pathsInfo.prootShmDir}")
                                 },
                                 style = MonospaceBodyStyle,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -950,6 +951,7 @@ private fun SettingsPreview() {
                     nativeLibDir = "/data/app/.../lib/arm64",
                     rootfsDir = "/data/user/0/.../files/alpine-rootfs",
                     prootTmpDir = "/data/user/0/.../files/proot-tmp",
+                    prootShmDir = "<app-files>/proot-shm",
                 ),
             ),
             onStartOnBootChanged = {},

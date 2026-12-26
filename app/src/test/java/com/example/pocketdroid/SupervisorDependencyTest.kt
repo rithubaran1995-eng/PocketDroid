@@ -60,4 +60,15 @@ class SupervisorDependencyTest {
         assertTrue(SupervisorService.shouldReconcileModule("cloudflared", onlyModuleId = "cloudflared"))
         assertFalse(SupervisorService.shouldReconcileModule("n8n", onlyModuleId = "cloudflared"))
     }
+
+    @Test
+    fun shouldTreatStoppedAsCrashSkipsDeferredNeverStartedAndBackoffModules() {
+        // Deferred dependsOn module becomes eligible without ever having started -> clean immediate start (no failure 1/5).
+        assertFalse(SupervisorService.shouldTreatStoppedAsCrash(wasStarted = false, waitingForRestart = false))
+        // Previously started module exited unexpectedly -> count failure & schedule backoff.
+        assertTrue(SupervisorService.shouldTreatStoppedAsCrash(wasStarted = true, waitingForRestart = false))
+        // Module already waiting inside backoff delay -> do not double-count failure.
+        assertFalse(SupervisorService.shouldTreatStoppedAsCrash(wasStarted = true, waitingForRestart = true))
+        assertFalse(SupervisorService.shouldTreatStoppedAsCrash(wasStarted = false, waitingForRestart = true))
+    }
 }

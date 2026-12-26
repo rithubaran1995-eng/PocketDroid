@@ -114,13 +114,42 @@ class SupervisorService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Check ACTION_STOP_SERVER before startForegroundWithType() so we never flash a notification
+        // on a cold/duplicate stop intent, and flip _isStopping synchronously to prevent double-taps.
+        if (intent?.action == ACTION_STOP_SERVER) {
+            if (!isStarted) {
+                _isStopping.value = false
+                _isRunning.value = false
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            if (!_isStopping.value) {
+                _isStopping.value = true
+                watchdogHandler?.removeCallbacks(checkRunnable)
+                val handler = watchdogHandler
+                if (handler != null) {
+                    handler.post { handleStopServer() }
+                } else {
+                    handleStopServer()
+                }
+            }
+            return START_NOT_STICKY
+        }
+
+        if (_isStopping.value) {
+            logInfo("Ignoring ${intent?.action ?: "start"} while SupervisorService is stopping")
+            return START_NOT_STICKY
+        }
+
         startForegroundWithType()
 
         if (!isStarted) {
             isStarted = true
             _isRunning.value = true
+            _isStopping.value = false
             acquireLocks()
             watchdogHandler?.post {
+                if (_isStopping.value) return@post
                 // Reap any orphaned PID trees FIRST, then clean idle proot-shm strictly before starting modules.
                 val reaped = com.example.pocketdroid.runtime.ProcessManager.reapOrphanedPids()
                 if (reaped.isNotEmpty()) {
@@ -137,7 +166,9 @@ class SupervisorService : Service() {
                 } else {
                     logInfo("Supervisor waiting for charger (onlyWhileCharging is enabled)")
                 }
-                watchdogHandler?.postDelayed(checkRunnable, CHECK_INTERVAL_MS)
+                if (!_isStopping.value) {
+                    watchdogHandler?.postDelayed(checkRunnable, CHECK_INTERVAL_MS)
+                }
             }
             logInfo("SupervisorService started")
         } else {
@@ -147,10 +178,27 @@ class SupervisorService : Service() {
         return START_STICKY
     }
 
-    override fun onDestroy() {
+    private fun handleStopServer() {
         logInfo("SupervisorService stopping")
+        watchdogHandler?.removeCallbacks(checkRunnable)
+        stopStartedModules()
+        releaseLocks()
+        watchStates.clear()
+        manuallyStartedIds.clear()
+        manuallyStoppedIds.clear()
+        _waitingReasons.value = emptyMap()
+        LogStore.flushFileLogger()
         isStarted = false
         _isRunning.value = false
+        _isStopping.value = false
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        val needsFallbackTeardown = isStarted || startedModuleIds.isNotEmpty()
+        isStarted = false
+        _isRunning.value = false
+        _isStopping.value = false
 
         runCatching { unregisterReceiver(powerReceiver) }
 
@@ -159,13 +207,16 @@ class SupervisorService : Service() {
         watchdogHandler = null
         watchdogThread = null
 
-        stopStartedModules()
-        releaseLocks()
-        watchStates.clear()
-        manuallyStartedIds.clear()
-        manuallyStoppedIds.clear()
-        _waitingReasons.value = emptyMap()
-        LogStore.flushFileLogger()
+        if (needsFallbackTeardown) {
+            logInfo("SupervisorService stopping (external destroy)")
+            stopStartedModules()
+            releaseLocks()
+            watchStates.clear()
+            manuallyStartedIds.clear()
+            manuallyStoppedIds.clear()
+            _waitingReasons.value = emptyMap()
+            LogStore.flushFileLogger()
+        }
 
         super.onDestroy()
     }
@@ -445,18 +496,21 @@ class SupervisorService : Service() {
                 continue
             }
 
-            if (!state.waitingForRestart) {
+            val wasStarted = module.id in startedModuleIds
+            if (shouldTreatStoppedAsCrash(wasStarted = wasStarted, waitingForRestart = state.waitingForRestart)) {
                 recordFailure(module, state, now, "process exited unexpectedly")
                 if (state.crashLoopFailed) continue
             }
 
-            if (now < state.nextRestartAtMs) {
+            if (state.waitingForRestart && now < state.nextRestartAtMs) {
                 val remainingMs = state.nextRestartAtMs - now
                 logDebug("Module ${module.id} waiting ${remainingMs}ms before restart (failure ${state.attempts}/$MAX_CONSECUTIVE_FAILURES)")
                 continue
             }
 
-            logWarn("Restarting module ${module.id} (after failure ${state.attempts}/$MAX_CONSECUTIVE_FAILURES)")
+            if (state.waitingForRestart) {
+                logWarn("Restarting module ${module.id} (after failure ${state.attempts}/$MAX_CONSECUTIVE_FAILURES)")
+            }
             startSingleModule(module)
         }
     }
@@ -619,6 +673,7 @@ class SupervisorService : Service() {
         const val ACTION_START_MODULE = "com.example.pocketdroid.ACTION_START_MODULE"
         const val ACTION_RESTART_MODULE = "com.example.pocketdroid.ACTION_RESTART_MODULE"
         const val ACTION_STOP_MODULE = "com.example.pocketdroid.ACTION_STOP_MODULE"
+        const val ACTION_STOP_SERVER = "com.example.pocketdroid.ACTION_STOP_SERVER"
         const val EXTRA_MODULE_ID = "extra_module_id"
 
         internal const val MAX_CONSECUTIVE_FAILURES = 5
@@ -637,6 +692,9 @@ class SupervisorService : Service() {
 
         private val _isRunning = MutableStateFlow(false)
         val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
+
+        private val _isStopping = MutableStateFlow(false)
+        val isStopping: StateFlow<Boolean> = _isStopping.asStateFlow()
 
         private val _waitingReasons = MutableStateFlow<Map<String, String>>(emptyMap())
         val waitingReasons: StateFlow<Map<String, String>> = _waitingReasons.asStateFlow()
@@ -677,6 +735,11 @@ class SupervisorService : Service() {
         internal fun shouldReconcileModule(moduleId: String, onlyModuleId: String?): Boolean {
             return onlyModuleId == null || moduleId == onlyModuleId
         }
+
+        internal fun shouldTreatStoppedAsCrash(
+            wasStarted: Boolean,
+            waitingForRestart: Boolean,
+        ): Boolean = wasStarted && !waitingForRestart
 
         internal fun isStartupGraceExpired(
             startedAtMs: Long,

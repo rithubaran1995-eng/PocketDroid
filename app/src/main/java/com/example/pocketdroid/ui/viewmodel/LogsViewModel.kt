@@ -27,9 +27,15 @@ enum class LogFilter {
     N8N,
 }
 
+data class LogLineUi(
+    val id: Long,
+    val text: String,
+)
+
 data class LogsUiState(
     val filter: LogFilter = LogFilter.ALL,
     val lines: List<String> = emptyList(),
+    val keyedLines: List<LogLineUi> = emptyList(),
     val copyTextEvent: String? = null,
 )
 
@@ -62,20 +68,23 @@ class LogsViewModel(
                 } else {
                     filtered
                 }
-                val formatted = slice.map { entry ->
+                val keyed = slice.map { entry ->
                     val time = formatter.format(Date(entry.timestampMs))
-                    "$time [${entry.level.name.first()}/${entry.tag}] ${entry.message}"
+                    LogLineUi(
+                        id = entry.id,
+                        text = "$time [${entry.level.name.first()}/${entry.tag}] ${entry.message}",
+                    )
                 }
-                activeFilter to formatted
+                Triple(activeFilter, keyed.map { it.text }, keyed)
             }
                 .conflate()
                 .flowOn(Dispatchers.Default)
-                .collect { (activeFilter, formatted) ->
+                .collect { (activeFilter, formatted, keyed) ->
                     _uiState.update { current ->
-                        if (current.filter == activeFilter && current.lines == formatted) {
+                        if (current.filter == activeFilter && current.keyedLines == keyed) {
                             current
                         } else {
-                            current.copy(filter = activeFilter, lines = formatted)
+                            current.copy(filter = activeFilter, lines = formatted, keyedLines = keyed)
                         }
                     }
                 }

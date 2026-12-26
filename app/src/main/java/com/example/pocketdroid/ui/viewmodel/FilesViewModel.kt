@@ -16,11 +16,13 @@ import com.example.pocketdroid.runtime.SqliteInspector
 import com.example.pocketdroid.runtime.SqliteSnapshot
 import com.example.pocketdroid.runtime.SqliteTableData
 import com.example.pocketdroid.ui.model.EverydayPresentation
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class CreateItemKind {
     FOLDER,
@@ -131,7 +133,9 @@ class FilesViewModel(
             settingsRepository.settings.collect { settings ->
                 val folderChanged = lastBackupFolderUri != settings.backupFolderUri
                 lastBackupFolderUri = settings.backupFolderUri
-                val hasPerm = settingsRepository.hasBackupFolderPermission(settings.backupFolderUri)
+                val hasPerm = withContext(Dispatchers.IO) {
+                    settingsRepository.hasBackupFolderPermission(settings.backupFolderUri)
+                }
                 val revoked = !settings.backupFolderUri.isNullOrBlank() && !hasPerm
                 _uiState.update { current ->
                     current.copy(
@@ -175,7 +179,9 @@ class FilesViewModel(
             if (alpinePath == EverydayPresentation.BACKUPS_VIRTUAL_PATH) {
                 val settings = settingsRepository.settings.value
                 val uriRaw = settings.backupFolderUri
-                val hasPerm = settingsRepository.hasBackupFolderPermission(uriRaw)
+                val hasPerm = withContext(Dispatchers.IO) {
+                    settingsRepository.hasBackupFolderPermission(uriRaw)
+                }
                 val revoked = !uriRaw.isNullOrBlank() && !hasPerm
                 _uiState.update {
                     it.copy(

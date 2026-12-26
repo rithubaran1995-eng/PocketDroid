@@ -6,8 +6,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 
 object LogStore {
+
+    private val entryIdGenerator = AtomicLong(1L)
 
     enum class Level {
         DEBUG,
@@ -21,6 +24,7 @@ object LogStore {
         val tag: String,
         val level: Level,
         val message: String,
+        val id: Long = entryIdGenerator.getAndIncrement(),
     )
 
     const val MAX_ENTRIES = 1000

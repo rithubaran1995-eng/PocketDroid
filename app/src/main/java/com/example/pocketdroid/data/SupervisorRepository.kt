@@ -13,6 +13,7 @@ class SupervisorRepository(
     private val appContext = context.applicationContext
 
     val isRunning: StateFlow<Boolean> = SupervisorService.isRunning
+    val isStopping: StateFlow<Boolean> = SupervisorService.isStopping
 
     fun startSupervisor() {
         val intent = Intent(appContext, SupervisorService::class.java)
@@ -20,7 +21,14 @@ class SupervisorRepository(
     }
 
     fun stopSupervisor() {
-        appContext.stopService(Intent(appContext, SupervisorService::class.java))
+        if (SupervisorService.isRunning.value) {
+            val intent = Intent(appContext, SupervisorService::class.java).apply {
+                action = SupervisorService.ACTION_STOP_SERVER
+            }
+            appContext.startService(intent)
+        } else {
+            appContext.stopService(Intent(appContext, SupervisorService::class.java))
+        }
     }
 
     fun reloadConfig(toggledModuleId: String? = null) {

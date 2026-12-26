@@ -138,12 +138,28 @@ fun LogsContent(
                         contentPadding = PaddingValues(12.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        items(uiState.lines) { line ->
-                            Text(
-                                text = line,
-                                style = MonospaceBodyStyle,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
+                        if (uiState.keyedLines.isNotEmpty()) {
+                            items(
+                                items = uiState.keyedLines,
+                                key = { it.id },
+                            ) { item ->
+                                Text(
+                                    text = item.text,
+                                    style = MonospaceBodyStyle,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        } else {
+                            items(
+                                count = uiState.lines.size,
+                                key = { index -> "${index}_${uiState.lines[index].hashCode()}" },
+                            ) { index ->
+                                Text(
+                                    text = uiState.lines[index],
+                                    style = MonospaceBodyStyle,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
                         }
                     }
                 }

@@ -68,6 +68,7 @@ data class DashboardUiState(
     val guidedSetupState: GuidedSetupState = GuidedSetupState.Idle,
     val isRunningSmokeTest: Boolean = false,
     val supervisorRunning: Boolean = false,
+    val supervisorStopping: Boolean = false,
     val batteryOptExempt: Boolean = false,
     val modules: List<ModuleInfo> = emptyList(),
     val ramStats: RamStats? = null,
@@ -279,6 +280,11 @@ class DashboardViewModel(
             }
         }
         viewModelScope.launch {
+            supervisorRepository.isStopping.collect { stopping ->
+                _uiState.update { it.copy(supervisorStopping = stopping) }
+            }
+        }
+        viewModelScope.launch {
             modulesRepository.modules.collect { modules ->
                 _uiState.update { current ->
                     if (current.modules == modules) current else current.copy(modules = modules)
@@ -309,12 +315,15 @@ class DashboardViewModel(
             try {
                 val nativeCheck = runtimeRepository.checkNativeBinaries()
                 val modules = modulesRepository.refreshModules()
+                val exempt = withContext(Dispatchers.IO) {
+                    supervisorRepository.isIgnoringBatteryOptimizations()
+                }
                 _uiState.update {
                     it.copy(
                         isLoading = false,
                         nativeBinariesReady = nativeCheck.allReady,
                         nativeSummary = nativeCheck.summary,
-                        batteryOptExempt = supervisorRepository.isIgnoringBatteryOptimizations(),
+                        batteryOptExempt = exempt,
                         modules = modules,
                     )
                 }
@@ -361,7 +370,9 @@ class DashboardViewModel(
     }
 
     suspend fun refreshLocalAddresses() {
-        val addresses = localNetworkAddressMonitor.readAddresses()
+        val addresses = withContext(Dispatchers.IO) {
+            localNetworkAddressMonitor.readAddresses()
+        }
         _uiState.update { current ->
             if (current.localAddresses == addresses) current else current.copy(localAddresses = addresses)
         }
@@ -535,10 +546,12 @@ class DashboardViewModel(
     }
 
     fun onStartServer() {
+        if (_uiState.value.supervisorStopping) return
         supervisorRepository.startSupervisor()
     }
 
     fun onStopServer() {
+        if (_uiState.value.supervisorStopping) return
         supervisorRepository.stopSupervisor()
     }
 

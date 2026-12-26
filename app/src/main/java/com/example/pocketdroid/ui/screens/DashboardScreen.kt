@@ -384,8 +384,16 @@ fun DashboardContent(
                     title = "Supervisor",
                     trailing = {
                         StatusBadge(
-                            label = if (uiState.supervisorRunning) "Running" else "Stopped",
-                            tone = if (uiState.supervisorRunning) BadgeTone.PRIMARY else BadgeTone.NEUTRAL,
+                            label = when {
+                                uiState.supervisorStopping -> "Stopping…"
+                                uiState.supervisorRunning -> "Running"
+                                else -> "Stopped"
+                            },
+                            tone = when {
+                                uiState.supervisorStopping -> BadgeTone.TERTIARY
+                                uiState.supervisorRunning -> BadgeTone.PRIMARY
+                                else -> BadgeTone.NEUTRAL
+                            },
                         )
                     },
                 ) {
@@ -401,14 +409,14 @@ fun DashboardContent(
                         PrimaryActionButton(
                             text = "Start server",
                             onClick = onStartServer,
-                            enabled = !uiState.supervisorRunning,
+                            enabled = !uiState.supervisorRunning && !uiState.supervisorStopping,
                             icon = Icons.Outlined.PlayArrow,
                             modifier = Modifier.weight(1f),
                         )
                         OutlinedActionButton(
-                            text = "Stop server",
+                            text = if (uiState.supervisorStopping) "Stopping…" else "Stop server",
                             onClick = onStopServer,
-                            enabled = uiState.supervisorRunning,
+                            enabled = uiState.supervisorRunning && !uiState.supervisorStopping,
                             icon = Icons.Outlined.Stop,
                             modifier = Modifier.weight(1f),
                         )
@@ -669,7 +677,14 @@ private fun ServerPowerCard(
     onShareLinkClick: () -> Unit,
     onOpenTaskManager: () -> Unit,
 ) {
+    // Check supervisorStopping FIRST so Stopping… wins while n8n finishes exiting on SIGTERM.
     val (headline, subtitle, badgeLabel, badgeTone) = when {
+        uiState.supervisorStopping -> PowerHeaderState(
+            title = "Stopping Your Server…",
+            subtitle = "Finishing background tasks and closing cleanly.",
+            badge = "Stopping…",
+            tone = BadgeTone.TERTIARY,
+        )
         uiState.isN8nRunning -> PowerHeaderState(
             title = "Your Server is Running",
             subtitle = "Everything is up and ready for your workflows.",
@@ -706,11 +721,19 @@ private fun ServerPowerCard(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
-        if (uiState.isN8nStarting || (uiState.supervisorRunning && !uiState.isN8nRunning && !uiState.isN8nFailed)) {
+        if (uiState.supervisorStopping || uiState.isN8nStarting || (uiState.supervisorRunning && !uiState.isN8nRunning && !uiState.isN8nFailed)) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         }
 
-        if (uiState.supervisorRunning) {
+        if (uiState.supervisorStopping) {
+            OutlinedActionButton(
+                text = "Stopping…",
+                onClick = {},
+                enabled = false,
+                icon = Icons.Outlined.PowerSettingsNew,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        } else if (uiState.supervisorRunning) {
             val showRestart = uiState.isN8nRunning || uiState.isN8nFailed
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1062,6 +1085,35 @@ private fun DashboardPreview() {
                     LocalNetworkAddress("wlan0", "192.168.1.42", NetworkAddressType.WIFI_OR_HOTSPOT),
                 ),
                 allowLanAccess = true,
+                modules = listOf(
+                    ModuleInfo("n8n", "n8n", 5678, enabled = true, status = ModuleStatus.RUNNING, isInstalled = true),
+                ),
+            ),
+            onSetupAlpine = {},
+            onRunSmokeTest = {},
+            onStartServer = {},
+            onStopServer = {},
+            onOpenN8n = {},
+            onRequestBatterySettings = {},
+            onToggleModule = { _, _ -> },
+            onOpenModules = {},
+            onDismissError = {},
+        )
+    }
+}
+
+@Preview(showBackground = true, widthDp = 360)
+@Composable
+private fun DashboardStoppingPreview() {
+    PocketDroidTheme(dynamicColor = false) {
+        DashboardContent(
+            uiState = DashboardUiState(
+                isLoading = false,
+                developerMode = false,
+                nativeBinariesReady = true,
+                alpineState = AlpineInstaller.InstallState.Ready("3.23.8"),
+                supervisorRunning = true,
+                supervisorStopping = true,
                 modules = listOf(
                     ModuleInfo("n8n", "n8n", 5678, enabled = true, status = ModuleStatus.RUNNING, isInstalled = true),
                 ),

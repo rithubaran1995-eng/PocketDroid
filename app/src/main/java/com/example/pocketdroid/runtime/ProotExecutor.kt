@@ -66,8 +66,13 @@ class ProotExecutor(
             process.inputStream.bufferedReader().useLines { lines ->
                 lines.forEach { line ->
                     lastOutputAtNanos.set(System.nanoTime())
-                    Log.d(tag, line)
-                    LogStore.append(tag, line, LogStore.Level.INFO)
+                    val safeLine = LogStore.redactSensitiveText(line)
+                    if (tag == "AlpineTest") {
+                        Log.i(tag, safeLine)
+                    } else {
+                        Log.d(tag, safeLine)
+                    }
+                    LogStore.append(tag, safeLine, LogStore.Level.INFO)
                 }
             }
             process.waitFor()
@@ -97,8 +102,13 @@ class ProotExecutor(
             try {
                 process.inputStream.bufferedReader().useLines { lines ->
                     lines.forEach { line ->
-                        Log.d(tag, line)
-                        LogStore.append(tag, line, LogStore.Level.INFO)
+                        val safeLine = LogStore.redactSensitiveText(line)
+                        if (tag == "AlpineTest") {
+                            Log.i(tag, safeLine)
+                        } else {
+                            Log.d(tag, safeLine)
+                        }
+                        LogStore.append(tag, safeLine, LogStore.Level.INFO)
                         onOutputLine?.invoke(line)
                     }
                 }

@@ -17,11 +17,13 @@ import com.example.pocketdroid.data.SettingsRepository
 import com.example.pocketdroid.data.SupervisorRepository
 import com.example.pocketdroid.network.RouteCheckResult
 import com.example.pocketdroid.network.RouteVerifier
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class SettingsUiState(
     val isLoading: Boolean = true,
@@ -94,7 +96,9 @@ class SettingsViewModel(
     init {
         viewModelScope.launch {
             settingsRepository.settings.collect { settings ->
-                val hasPerm = settingsRepository.hasBackupFolderPermission(settings.backupFolderUri)
+                val hasPerm = withContext(Dispatchers.IO) {
+                    settingsRepository.hasBackupFolderPermission(settings.backupFolderUri)
+                }
                 val revoked = !settings.backupFolderUri.isNullOrBlank() && !hasPerm
                 _uiState.update { current ->
                     val shouldSyncDraft = current.isLoading || current.webhookBaseUrlDraft == current.webhookBaseUrl
@@ -134,10 +138,13 @@ class SettingsViewModel(
         viewModelScope.launch {
             settingsRepository.refreshFromPreferences()
             val paths = runtimeRepository.getPathsSummary()
+            val exempt = withContext(Dispatchers.IO) {
+                supervisorRepository.isIgnoringBatteryOptimizations()
+            }
             _uiState.update {
                 it.copy(
                     isLoading = false,
-                    batteryOptExempt = supervisorRepository.isIgnoringBatteryOptimizations(),
+                    batteryOptExempt = exempt,
                     pathsInfo = paths,
                 )
             }

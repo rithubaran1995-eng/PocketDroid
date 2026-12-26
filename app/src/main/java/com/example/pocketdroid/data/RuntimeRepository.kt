@@ -73,6 +73,7 @@ class RuntimeRepository(
             nativeLibDir = paths.nativeLibDir.absolutePath,
             rootfsDir = paths.rootfsDir.absolutePath,
             prootTmpDir = paths.prootTmpDir.absolutePath,
+            prootShmDir = paths.prootShmDir.absolutePath,
         )
     }
 
@@ -621,4 +622,5 @@ data class RuntimePathsInfo(
     val nativeLibDir: String,
     val rootfsDir: String,
     val prootTmpDir: String,
+    val prootShmDir: String = "",
 )

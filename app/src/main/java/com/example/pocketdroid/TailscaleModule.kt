@@ -114,6 +114,7 @@ class TailscaleModule : Module {
         lastError = null
         failedReason = null
         try {
+            Log.i(TAG, "Installing tailscale inside Alpine...")
             LogStore.append(TAG, "Installing tailscale inside Alpine...", LogStore.Level.INFO)
             val exitCode = runBlocking {
                 proot.execBlocking(
@@ -128,6 +129,7 @@ class TailscaleModule : Module {
             val markerFile = File(runtimePaths.rootfsDir, TAILSCALE_MARKER_REL_PATH)
             markerFile.parentFile?.mkdirs()
             markerFile.writeText("installed")
+            Log.i(TAG, "tailscale installation completed")
             LogStore.append(TAG, "tailscale installation completed", LogStore.Level.INFO)
         } catch (e: Exception) {
             val message = e.message ?: e::class.java.simpleName
@@ -230,7 +232,7 @@ class TailscaleModule : Module {
     }
 
     override fun stop() {
-        Log.d(TAG, "stop() called for $displayName")
+        Log.i(TAG, "stop() called for $displayName")
         LogStore.append(TAG, "Stopping tailscaled", LogStore.Level.INFO)
         val result = ProcessManager.stop(id)
         tailscaleIpv4 = null
@@ -245,6 +247,7 @@ class TailscaleModule : Module {
             }
         }
         if (result.stopped) {
+            Log.i(TAG, "tailscaled stopped cleanly")
             LogStore.append(TAG, "tailscaled stopped cleanly", LogStore.Level.INFO)
         } else {
             val message = "tailscaled did not stop cleanly: ${result.error ?: "unknown error"}"
@@ -379,6 +382,7 @@ class TailscaleModule : Module {
             val url = parseLoginUrl(line)
             if (url != null && url != loginUrl) {
                 loginUrl = url
+                Log.i(TAG, "Tailscale login URL ready (tap Sign in to Tailscale)")
                 LogStore.append(TAG, "Tailscale login URL ready (tap Sign in to Tailscale)", LogStore.Level.INFO)
             }
         }
@@ -386,6 +390,7 @@ class TailscaleModule : Module {
         if (ip != null && ip != tailscaleIpv4) {
             tailscaleIpv4 = ip
             loginUrl = null
+            Log.i(TAG, "Tailscale connected: $ip")
             LogStore.append(TAG, "Tailscale connected: $ip", LogStore.Level.INFO)
         }
         val dns = parseMagicDnsHost(line)
