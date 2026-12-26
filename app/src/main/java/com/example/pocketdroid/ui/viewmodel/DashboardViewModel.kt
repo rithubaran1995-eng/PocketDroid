@@ -556,6 +556,7 @@ class DashboardViewModel(
     }
 
     fun onRestartN8n() {
+        if (_uiState.value.supervisorStopping) return
         supervisorRepository.restartModule(N8nModule.MODULE_ID)
         _uiState.update { it.copy(userMessage = "Restarting n8n (failure counter reset)") }
     }

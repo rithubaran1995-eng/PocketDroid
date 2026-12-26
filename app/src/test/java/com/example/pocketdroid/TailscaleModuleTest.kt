@@ -24,6 +24,15 @@ class TailscaleModuleTest {
         assertFalse(defaultCmd.contains("--login-server="))
         assertFalse(defaultCmd.contains("--auth-key="))
 
+        // Verify cleanup() waits for $DAEMON_PID before removing /tmp/tailscaled.sock so proot stays alive.
+        val cleanupStart = defaultCmd.indexOf("cleanup() {")
+        val cleanupEnd = defaultCmd.indexOf("}; ", startIndex = cleanupStart)
+        val cleanupBody = defaultCmd.substring(cleanupStart, cleanupEnd)
+        val killIdx = cleanupBody.indexOf("kill \"\$DAEMON_PID\"")
+        val waitIdx = cleanupBody.indexOf("wait \"\$DAEMON_PID\"")
+        val rmSockIdx = cleanupBody.indexOf("rm -f /tmp/tailscaled.sock")
+        assertTrue(killIdx >= 0 && waitIdx > killIdx && rmSockIdx > waitIdx)
+
         val headscaleCmd = TailscaleModule.buildStartCommand(
             loginServer = "https://hs.example.com",
             useAuthKeyFile = true,

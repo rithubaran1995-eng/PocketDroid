@@ -424,14 +424,14 @@ fun DashboardContent(
                     OutlinedActionButton(
                         text = "Restart n8n",
                         onClick = onRestartN8n,
-                        enabled = uiState.canRestartN8n,
+                        enabled = uiState.canRestartN8n && !uiState.supervisorStopping,
                         icon = Icons.Outlined.Refresh,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     TonalActionButton(
                         text = "Open n8n (localhost:5678)",
                         onClick = onOpenN8n,
-                        enabled = uiState.canOpenN8n,
+                        enabled = uiState.canOpenN8n && !uiState.supervisorStopping,
                         icon = Icons.Outlined.OpenInBrowser,
                         modifier = Modifier.fillMaxWidth(),
                     )

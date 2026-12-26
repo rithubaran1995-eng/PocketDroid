@@ -234,7 +234,7 @@ class TailscaleModule : Module {
     override fun stop() {
         Log.i(TAG, "stop() called for $displayName")
         LogStore.append(TAG, "Stopping tailscaled", LogStore.Level.INFO)
-        val result = ProcessManager.stop(id)
+        val result = ProcessManager.stop(id, gracePeriodMs = 8_000L)
         tailscaleIpv4 = null
         magicDnsHost = null
         loginUrl = null
@@ -457,9 +457,11 @@ class TailscaleModule : Module {
                 append("mkdir -p /root/.tailscale /tmp; rm -f $SOCKET_GUEST_PATH; ")
                 append("$staleCleanup; ")
                 append("DAEMON_PID=''; UP_PID=''; ")
-                append("cleanup() { rm -f $AUTH_KEY_GUEST_PATH $SOCKET_GUEST_PATH; ")
+                append("cleanup() { rm -f $AUTH_KEY_GUEST_PATH; ")
                 append("[ -n \"\$UP_PID\" ] && kill \"\$UP_PID\" 2>/dev/null || true; ")
-                append("[ -n \"\$DAEMON_PID\" ] && kill \"\$DAEMON_PID\" 2>/dev/null || true; }; ")
+                append("[ -n \"\$DAEMON_PID\" ] && kill \"\$DAEMON_PID\" 2>/dev/null || true; ")
+                append("[ -n \"\$DAEMON_PID\" ] && wait \"\$DAEMON_PID\" 2>/dev/null || true; ")
+                append("rm -f $SOCKET_GUEST_PATH; }; ")
                 append("trap cleanup INT TERM EXIT; ")
                 append("tailscaled --tun=userspace-networking --no-logs-no-support --port=0 ")
                 append("--state=$STATE_GUEST_PATH --socket=$SOCKET_GUEST_PATH & ")
