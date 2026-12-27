@@ -4,6 +4,7 @@ import com.example.pocketdroid.CloudflareTunnelModule
 import com.example.pocketdroid.LogStore
 import com.example.pocketdroid.ModuleStatus
 import com.example.pocketdroid.N8nModule
+import com.example.pocketdroid.SearxngModule
 import com.example.pocketdroid.SshTunnelModule
 import com.example.pocketdroid.TailscaleModule
 import com.example.pocketdroid.data.BackupBundle
@@ -76,6 +77,7 @@ object EverydayPresentation {
         SshTunnelModule.MODULE_ID -> "Instant Web Link"
         CloudflareTunnelModule.MODULE_ID -> "Cloudflare Link"
         TailscaleModule.MODULE_ID -> "Private Access (Tailscale)"
+        SearxngModule.MODULE_ID -> "Private Web Search (SearXNG)"
         else -> fallbackName
     }
 
@@ -84,6 +86,7 @@ object EverydayPresentation {
         SshTunnelModule.MODULE_ID -> "Access your server securely from anywhere"
         CloudflareTunnelModule.MODULE_ID -> "Connect your own custom domain"
         TailscaleModule.MODULE_ID -> "Reach your server privately from your own devices without opening ports"
+        SearxngModule.MODULE_ID -> "Local search engine for n8n Assistant (http://127.0.0.1:8888)"
         else -> "Additional server app"
     }
 
@@ -108,6 +111,8 @@ object EverydayPresentation {
                 module.authUrl != null && module.status == ModuleStatus.STARTING -> "Sign in required to connect"
                 module.status == ModuleStatus.RUNNING && module.id == TailscaleModule.MODULE_ID ->
                     "Private link ready for your other Tailscale devices"
+                module.status == ModuleStatus.RUNNING && module.id == SearxngModule.MODULE_ID ->
+                    "Local search ready on this phone (127.0.0.1:8888)"
                 module.status == ModuleStatus.RUNNING && module.publicUrl != null -> "Secure link is active"
                 module.status == ModuleStatus.RUNNING && module.id == N8nModule.MODULE_ID -> "Ready on this phone and Wi-Fi"
                 module.status == ModuleStatus.STARTING -> "Getting ready, this may take a moment"

@@ -53,6 +53,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.example.pocketdroid.CloudflareTunnelModule
 import com.example.pocketdroid.ModuleStatus
 import com.example.pocketdroid.N8nModule
+import com.example.pocketdroid.SearxngModule
 import com.example.pocketdroid.SshTunnelModule
 import com.example.pocketdroid.TailscaleModule
 import com.example.pocketdroid.data.ModuleInfo
@@ -601,6 +602,8 @@ private fun ModuleCard(
                     }
                     Text(
                         text = when {
+                            module.id == SearxngModule.MODULE_ID ->
+                                "Paste into n8n → Settings → Assistant → Add web search → SearXNG."
                             module.id == TailscaleModule.MODULE_ID ->
                                 "Use this 100.x.y.z link from other devices on your Tailscale network."
                             developerMode ->

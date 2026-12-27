@@ -182,7 +182,14 @@ object RouteVerifier {
         if (targetHost == "localhost" || targetHost == "ip6-localhost") {
             throw IOException("Blocked redirect to loopback host: $targetHost")
         }
-        val addresses = runCatching { addressResolver(targetHost) }.getOrElse { emptyArray() }
+        val addresses = try {
+            addressResolver(targetHost)
+        } catch (e: Exception) {
+            throw IOException("Blocked redirect: failed to resolve host $targetHost", e)
+        }
+        if (addresses.isEmpty()) {
+            throw IOException("Blocked redirect: host $targetHost resolved to no addresses")
+        }
         for (addr in addresses) {
             if (isInternalOrReservedAddress(addr)) {
                 throw IOException("Blocked redirect to private/loopback address: ${addr.hostAddress}")
@@ -191,14 +198,19 @@ object RouteVerifier {
     }
 
     internal fun isInternalOrReservedAddress(addr: InetAddress): Boolean {
+        val bytes = addr.address
+        val isIpv4Cgnat = bytes.size == 4 &&
+            (bytes[0].toInt() and 0xFF) == 100 &&
+            (bytes[1].toInt() and 0xFF) in 64..127
+        val isIpv6Ula = bytes.size == 16 &&
+            (bytes[0].toInt() and 0xFE) == 0xFC
         return addr.isLoopbackAddress ||
             addr.isSiteLocalAddress ||
             addr.isLinkLocalAddress ||
             addr.isAnyLocalAddress ||
             addr.isMulticastAddress ||
-            (addr.address.size == 4 &&
-                (addr.address[0].toInt() and 0xFF) == 100 &&
-                (addr.address[1].toInt() and 0xFF) in 64..127)
+            isIpv4Cgnat ||
+            isIpv6Ula
     }
 
     internal fun buildHealthzUrl(baseUrl: String): String = "${baseUrl.trimEnd('/')}/healthz"

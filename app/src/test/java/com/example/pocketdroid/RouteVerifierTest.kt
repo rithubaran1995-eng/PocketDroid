@@ -130,4 +130,63 @@ class RouteVerifierTest {
             assertTrue("Expected redirect blocked for $target", err is IOException)
         }
     }
+
+    @Test
+    fun validateRedirectTargetFailsClosedOnDnsErrorOrEmptyResolution() {
+        val throwingResolver: (String) -> Array<java.net.InetAddress> = {
+            throw UnknownHostException("dns outage")
+        }
+        val throwErr = runCatching {
+            RouteVerifier.validateRedirectTarget(
+                initialUrl = "https://public.example.com/healthz",
+                currentUrl = "https://public.example.com/healthz",
+                resolvedTarget = "https://other.example.com/",
+                addressResolver = throwingResolver,
+            )
+        }.exceptionOrNull()
+        assertTrue("Expected DNS exception to fail closed with IOException", throwErr is IOException)
+
+        val emptyResolver: (String) -> Array<java.net.InetAddress> = { emptyArray() }
+        val emptyErr = runCatching {
+            RouteVerifier.validateRedirectTarget(
+                initialUrl = "https://public.example.com/healthz",
+                currentUrl = "https://public.example.com/healthz",
+                resolvedTarget = "https://other.example.com/",
+                addressResolver = emptyResolver,
+            )
+        }.exceptionOrNull()
+        assertTrue("Expected empty DNS result to fail closed with IOException", emptyErr is IOException)
+    }
+
+    @Test
+    fun validateRedirectTargetBlocksIpv6UlaAndAllowsGlobalIpv6() {
+        val ipv6Resolver: (String) -> Array<java.net.InetAddress> = { host ->
+            when (host) {
+                "ula-fc.example.com" -> arrayOf(java.net.InetAddress.getByName("fc00::1"))
+                "ula-fd.example.com" -> arrayOf(java.net.InetAddress.getByName("fd12:3456:789a::1"))
+                "global-v6.example.com" -> arrayOf(java.net.InetAddress.getByName("2606:2800:220:1:248:1893:25c8:1946"))
+                else -> emptyArray()
+            }
+        }
+
+        for (target in listOf("https://ula-fc.example.com/", "https://ula-fd.example.com/")) {
+            val err = runCatching {
+                RouteVerifier.validateRedirectTarget(
+                    initialUrl = "https://public.example.com/healthz",
+                    currentUrl = "https://public.example.com/healthz",
+                    resolvedTarget = target,
+                    addressResolver = ipv6Resolver,
+                )
+            }.exceptionOrNull()
+            assertTrue("Expected IPv6 ULA redirect blocked for $target", err is IOException)
+        }
+
+        // Global IPv6 address must remain allowed.
+        RouteVerifier.validateRedirectTarget(
+            initialUrl = "https://public.example.com/healthz",
+            currentUrl = "https://public.example.com/healthz",
+            resolvedTarget = "https://global-v6.example.com/",
+            addressResolver = ipv6Resolver,
+        )
+    }
 }

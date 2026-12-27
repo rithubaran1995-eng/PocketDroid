@@ -7,6 +7,7 @@ import com.example.pocketdroid.LogStore
 import com.example.pocketdroid.ModuleRegistry
 import com.example.pocketdroid.ModuleStatus
 import com.example.pocketdroid.N8nModule
+import com.example.pocketdroid.SearxngModule
 import com.example.pocketdroid.SshTunnelModule
 import com.example.pocketdroid.SupervisorService
 import com.example.pocketdroid.TailscaleModule
@@ -305,6 +306,7 @@ class ModulesRepository(
         private fun defaultPhaseLabel(moduleId: String): String = when (moduleId) {
             N8nModule.MODULE_ID -> "Preparing Node.js…"
             TailscaleModule.MODULE_ID -> "Installing tailscale…"
+            SearxngModule.MODULE_ID -> "Installing SearXNG…"
             else -> "Installing…"
         }
 

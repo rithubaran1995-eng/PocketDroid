@@ -11,6 +11,7 @@ object ModuleRegistry {
             SshTunnelModule(),
             CloudflareTunnelModule(),
             TailscaleModule(),
+            SearxngModule(),
         )
     )
 
