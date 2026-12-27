@@ -56,8 +56,10 @@ class ChunkedDownloader(
         outputFile: File,
         chunkDir: File,
         fallbackTotalBytes: Long = -1L,
+        maxBytes: Long = DEFAULT_MAX_DOWNLOAD_BYTES,
         onProgress: (DownloadProgress) -> Unit = {},
     ): Unit = withContext(Dispatchers.IO) {
+        require(maxBytes > 0L) { "maxBytes must be positive" }
         outputFile.parentFile?.mkdirs()
 
         val endpoint = probeEndpoint(urlString)
@@ -66,12 +68,18 @@ class ChunkedDownloader(
         } else {
             fallbackTotalBytes
         }
+        if (totalBytes > maxBytes) {
+            throw BundleFallbackException(
+                "Download size ($totalBytes bytes) exceeds maximum allowed limit ($maxBytes bytes)"
+            )
+        }
 
         if (!endpoint.acceptsRanges || totalBytes < minParallelBytes || parallelism <= 1) {
             downloadSingleStream(
                 initialUrl = urlString,
                 outputFile = outputFile,
                 expectedTotalBytes = totalBytes,
+                maxBytes = maxBytes,
                 onProgress = onProgress,
             )
             return@withContext
@@ -175,6 +183,7 @@ class ChunkedDownloader(
                     initialUrl = urlString,
                     outputFile = outputFile,
                     expectedTotalBytes = totalBytes,
+                    maxBytes = maxBytes,
                     onProgress = onProgress,
                 )
                 return@withContext
@@ -233,6 +242,11 @@ class ChunkedDownloader(
                             while (true) {
                                 val read = input.read(buffer)
                                 if (read == -1) break
+                                if (writtenThisAttempt + read > chunk.length) {
+                                    throw IOException(
+                                        "Chunk ${chunk.index} exceeded expected length (${chunk.length} bytes)"
+                                    )
+                                }
                                 output.write(buffer, 0, read)
                                 writtenThisAttempt += read
                                 onBytesAdded(read.toLong())
@@ -279,6 +293,7 @@ class ChunkedDownloader(
         initialUrl: String,
         outputFile: File,
         expectedTotalBytes: Long,
+        maxBytes: Long,
         onProgress: (DownloadProgress) -> Unit,
     ) {
         val conn = openFollowRedirects(initialUrl, "GET")
@@ -292,6 +307,12 @@ class ChunkedDownloader(
             }
             val headerLen = conn.contentLengthLong
             val totalBytes = if (headerLen > 0L) headerLen else expectedTotalBytes
+            val effectiveMaxBytes = if (expectedTotalBytes > 0L) minOf(maxBytes, expectedTotalBytes) else maxBytes
+            if (headerLen > effectiveMaxBytes) {
+                throw BundleFallbackException(
+                    "Download Content-Length ($headerLen bytes) exceeds maximum allowed limit ($effectiveMaxBytes bytes)"
+                )
+            }
             val buffer = ByteArray(STREAM_BUFFER_SIZE)
             var downloaded = 0L
             val startedAtMs = System.currentTimeMillis()
@@ -302,6 +323,11 @@ class ChunkedDownloader(
                     while (true) {
                         val read = input.read(buffer)
                         if (read == -1) break
+                        if (downloaded + read > effectiveMaxBytes) {
+                            throw BundleFallbackException(
+                                "Download stream exceeded maximum allowed limit ($effectiveMaxBytes bytes)"
+                            )
+                        }
                         output.write(buffer, 0, read)
                         downloaded += read
                         val now = System.currentTimeMillis()
@@ -476,6 +502,7 @@ class ChunkedDownloader(
         const val DEFAULT_READ_TIMEOUT_MS = 60_000
         const val DEFAULT_MAX_REDIRECTS = 5
         const val DEFAULT_MAX_CHUNK_RETRIES = 3
+        const val DEFAULT_MAX_DOWNLOAD_BYTES = 2L * 1024L * 1024L * 1024L
         private const val STREAM_BUFFER_SIZE = 128 * 1024
         private const val PROGRESS_INTERVAL_MS = 500L
         private const val META_FILE_NAME = ".total_bytes"

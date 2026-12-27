@@ -78,4 +78,56 @@ class RouteVerifierTest {
         val refused = RouteVerifier.classifyException(ConnectException("ECONNREFUSED"), 15L)
         assertEquals(RouteCheckKind.CONNECTION_FAILED, refused.kind)
     }
+
+    @Test
+    fun validateRedirectTargetBlocksDowngradesSchemesAndInternalSsrf() {
+        val publicResolver: (String) -> Array<java.net.InetAddress> = { host ->
+            when (host) {
+                "public.example.com" -> arrayOf(java.net.InetAddress.getByAddress(byteArrayOf(93.toByte(), 184.toByte(), 216.toByte(), 34)))
+                "internal.example.com" -> arrayOf(java.net.InetAddress.getByAddress(byteArrayOf(10, 0, 0, 5)))
+                "lan.example.com" -> arrayOf(java.net.InetAddress.getByAddress(byteArrayOf(192.toByte(), 168.toByte(), 1, 10)))
+                "meta.example.com" -> arrayOf(java.net.InetAddress.getByAddress(byteArrayOf(169.toByte(), 254.toByte(), 169.toByte(), 254.toByte())))
+                "cgnat.example.com" -> arrayOf(java.net.InetAddress.getByAddress(byteArrayOf(100, 64, 0, 5)))
+                else -> arrayOf(java.net.InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)))
+            }
+        }
+
+        // Valid same-host and public HTTPS redirects succeed.
+        RouteVerifier.validateRedirectTarget(
+            initialUrl = "https://public.example.com/healthz",
+            currentUrl = "https://public.example.com/healthz",
+            resolvedTarget = "https://public.example.com/login",
+            addressResolver = publicResolver,
+        )
+        // Same loopback host redirects stay allowed when user probed localhost directly.
+        RouteVerifier.validateRedirectTarget(
+            initialUrl = "http://127.0.0.1:5678/healthz",
+            currentUrl = "http://127.0.0.1:5678/healthz",
+            resolvedTarget = "http://127.0.0.1:5678/",
+            addressResolver = publicResolver,
+        )
+
+        val blockedCases = listOf(
+            "http://public.example.com/downgrade",
+            "file:///etc/passwd",
+            "ftp://public.example.com/x",
+            "https://localhost/admin",
+            "https://127.0.0.1:5678/healthz",
+            "https://internal.example.com/",
+            "https://lan.example.com/",
+            "https://meta.example.com/latest/meta-data",
+            "https://cgnat.example.com/",
+        )
+        for (target in blockedCases) {
+            val err = runCatching {
+                RouteVerifier.validateRedirectTarget(
+                    initialUrl = "https://public.example.com/healthz",
+                    currentUrl = "https://public.example.com/healthz",
+                    resolvedTarget = target,
+                    addressResolver = publicResolver,
+                )
+            }.exceptionOrNull()
+            assertTrue("Expected redirect blocked for $target", err is IOException)
+        }
+    }
 }

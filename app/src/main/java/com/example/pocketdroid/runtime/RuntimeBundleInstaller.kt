@@ -12,10 +12,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
@@ -78,6 +80,7 @@ class RuntimeBundleInstaller(
     private val paths: RuntimePaths = RuntimePaths(context),
     private val preferences: AppPreferences = AppPreferences(context),
     private val alpineInstaller: AlpineInstaller? = null,
+    private val expectedBundleSha256: String? = null,
     private val availableBytesProvider: () -> Long = {
         val target = paths.rootfsDir.parentFile ?: paths.rootfsDir
         StatFs(target.absolutePath).availableBytes
@@ -92,6 +95,7 @@ class RuntimeBundleInstaller(
     suspend fun install(
         releaseBaseUrl: String = DEFAULT_RELEASE_BASE_URL,
         forceReinstall: Boolean = false,
+        expectedSha256: String? = expectedBundleSha256,
     ): Result<RuntimeBundleManifest> = withContext(Dispatchers.IO) {
         if (!isInstalling.compareAndSet(false, true)) {
             return@withContext Result.failure(
@@ -155,6 +159,11 @@ class RuntimeBundleInstaller(
             } catch (e: Exception) {
                 throw BundleFallbackException("Invalid bundle manifest: ${e.message}", e)
             }
+            val pinnedSha256 = resolvePinnedSha256(
+                normalizedBaseUrl = normalizedBaseUrl,
+                overrideSha256 = expectedSha256,
+            )
+            verifyManifestAgainstPin(manifest, pinnedSha256)
 
             val archiveUrl = "${normalizedBaseUrl}${manifest.archiveName}"
             val shaUrl = "$archiveUrl.sha256"
@@ -201,6 +210,7 @@ class RuntimeBundleInstaller(
                         outputFile = targetArchive,
                         chunkDir = targetChunkDir,
                         fallbackTotalBytes = manifest.archiveSizeBytes,
+                        maxBytes = manifest.archiveSizeBytes,
                     ) { progress ->
                         val snapshot = tracker.update(progress.downloadedBytes, progress.totalBytes)
                             ?: return@download
@@ -358,7 +368,7 @@ class RuntimeBundleInstaller(
     private fun fetchTextWithRedirects(urlString: String): String {
         val connection = openGetFollowingRedirects(urlString)
         try {
-            return connection.inputStream.bufferedReader().use { it.readText() }
+            return connection.inputStream.use { readLimitedUtf8(it, MAX_TEXT_RESPONSE_BYTES) }
         } catch (e: BundleFallbackException) {
             throw e
         } catch (e: Exception) {
@@ -446,6 +456,9 @@ class RuntimeBundleInstaller(
         const val DEFAULT_RELEASE_BASE_URL =
             "https://github.com/rithubaran1995-eng/PocketDroid/releases/download/$DEFAULT_TAG/"
         const val DEFAULT_MANIFEST_URL = "${DEFAULT_RELEASE_BASE_URL}${MANIFEST_FILE_NAME}"
+        // Update this pinned SHA-256 whenever the default runtime bundle prerelease is rebuilt.
+        const val DEFAULT_BUNDLE_SHA256 =
+            "673d64472cc95129bacbfc897db1dc564743fe9a689a543d6508b0ee893e172b"
         const val MIN_REQUIRED_FREE_BYTES = 2_500L * 1024L * 1024L
 
         private const val STAGING_DIR_NAME = "alpine-rootfs-staging"
@@ -458,7 +471,24 @@ class RuntimeBundleInstaller(
         private const val READ_TIMEOUT_MS = 120_000
         private const val MAX_REDIRECTS = 5
         private const val DOWNLOAD_BUFFER_SIZE = 128 * 1024
+        internal const val MAX_TEXT_RESPONSE_BYTES = 64 * 1024
         private const val EXTRACT_PROGRESS_INTERVAL = 250
+
+        internal fun readLimitedUtf8(input: InputStream, maxBytes: Int = MAX_TEXT_RESPONSE_BYTES): String {
+            val out = ByteArrayOutputStream()
+            val buffer = ByteArray(4096)
+            var total = 0
+            while (true) {
+                val read = input.read(buffer)
+                if (read <= 0) break
+                total += read
+                if (total > maxBytes) {
+                    throw BundleFallbackException("HTTP text response exceeded maximum allowed size ($maxBytes bytes)")
+                }
+                out.write(buffer, 0, read)
+            }
+            return out.toString(Charsets.UTF_8.name())
+        }
 
         private val SHA256_REGEX = Regex("^[0-9a-fA-F]{64}$")
         private val manifestJson = Json { ignoreUnknownKeys = true }
@@ -493,6 +523,37 @@ class RuntimeBundleInstaller(
                 archiveName = name,
                 sha256 = manifest.sha256.lowercase(),
             )
+        }
+
+        internal fun resolvePinnedSha256(
+            normalizedBaseUrl: String,
+            overrideSha256: String? = null,
+        ): String? {
+            val cleanedOverride = overrideSha256?.trim()?.lowercase()
+            if (!cleanedOverride.isNullOrEmpty()) {
+                return cleanedOverride
+            }
+            val withSlash = if (normalizedBaseUrl.endsWith('/')) normalizedBaseUrl else "$normalizedBaseUrl/"
+            return if (withSlash.equals(DEFAULT_RELEASE_BASE_URL, ignoreCase = true)) {
+                DEFAULT_BUNDLE_SHA256
+            } else {
+                null
+            }
+        }
+
+        internal fun verifyManifestAgainstPin(
+            manifest: RuntimeBundleManifest,
+            pinnedSha256: String?,
+        ) {
+            if (pinnedSha256 == null) return
+            if (!pinnedSha256.matches(SHA256_REGEX)) {
+                throw BundleFallbackException("Invalid pinned runtime bundle SHA-256")
+            }
+            if (!manifest.sha256.equals(pinnedSha256, ignoreCase = true)) {
+                throw BundleFallbackException(
+                    "Runtime bundle manifest SHA-256 (${manifest.sha256}) does not match pinned digest ($pinnedSha256)"
+                )
+            }
         }
 
         internal fun hasSufficientFreeSpace(

@@ -4,7 +4,9 @@ import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import android.system.ErrnoException
 import android.system.Os
+import android.system.OsConstants
 import android.util.Log
 import com.example.pocketdroid.AppBackupSpec
 import com.example.pocketdroid.LogStore
@@ -326,11 +328,26 @@ class RuntimeRepository(
         clearPendingImport()
         val tempArchive = File(appContext.cacheDir, IMPORT_TEMP_FILE_NAME)
         try {
+            if (!sourceUri.scheme.equals("content", ignoreCase = true)) {
+                throw IOException("Only content:// backup URIs are supported")
+            }
+            val availableBytes = TarGzExtractor.defaultAvailableBytes(appContext.cacheDir)
+            val effectiveLimit = when {
+                availableBytes == null -> MAX_BACKUP_IMPORT_BYTES
+                availableBytes <= TarGzExtractor.FREE_SPACE_RESERVE_BYTES ->
+                    throw IOException("Not enough free storage to inspect backup archive (at least 128 MB free required)")
+                else -> minOf(MAX_BACKUP_IMPORT_BYTES, availableBytes - TarGzExtractor.FREE_SPACE_RESERVE_BYTES)
+            }
             val inputStream = appContext.contentResolver.openInputStream(sourceUri)
                 ?: throw IOException("Unable to open selected backup file")
             inputStream.use { input ->
                 FileOutputStream(tempArchive, false).use { output ->
-                    input.copyTo(output)
+                    TarGzExtractor.copyWithLimit(
+                        input = input,
+                        output = output,
+                        currentTotal = 0L,
+                        maxTotalBytes = effectiveLimit,
+                    )
                 }
             }
             inspectArchiveFile(tempArchive, resolveDisplayName(sourceUri) ?: "backup.tar.gz")
@@ -351,6 +368,7 @@ class RuntimeRepository(
             throw IOException("Selected backup file is empty")
         }
         val entryNames = mutableListOf<String>()
+        var headerCount = 0
         var manifestJson: String? = null
         var hasLegacyOpsFile = false
         BufferedInputStream(FileInputStream(tempArchive)).use { buffered ->
@@ -358,12 +376,22 @@ class RuntimeRepository(
                 TarArchiveInputStream(gzip).use { tar ->
                     while (true) {
                         val entry: TarArchiveEntry = tar.nextEntry ?: break
+                        if (entry.name.length > TarGzExtractor.DEFAULT_MAX_ENTRY_PATH_LENGTH) {
+                            throw IOException("Backup archive entry path exceeds maximum length")
+                        }
+                        if (headerCount >= TarGzExtractor.BACKUP_MAX_ENTRIES) {
+                            throw IOException("Backup archive exceeds maximum allowed entry count (${TarGzExtractor.BACKUP_MAX_ENTRIES})")
+                        }
+                        headerCount += 1
                         val normalizedName = entry.name.trim().replace('\\', '/').removePrefix("./")
                         if (BackupBundle.isUnsafeEntryPath(normalizedName)) {
                             throw IOException("Blocked unsafe path in backup archive: ${entry.name}")
                         }
                         if (normalizedName == "operations.json") {
                             hasLegacyOpsFile = true
+                        }
+                        if (entry.isSymbolicLink) {
+                            throw IOException("Blocked symbolic link in backup archive: ${entry.name}")
                         }
                         entryNames.add(normalizedName)
                         if (normalizedName == BackupBundle.MANIFEST_ENTRY_NAME && entry.isFile) {
@@ -378,6 +406,17 @@ class RuntimeRepository(
         }
 
         val inspection = BackupBundle.detectBackupLayout(entryNames)
+        for (name in entryNames) {
+            if (name.isEmpty() || name == "." ||
+                name == BackupBundle.MANIFEST_ENTRY_NAME ||
+                name == "operations.json"
+            ) {
+                continue
+            }
+            if (!BackupBundle.isAllowedWorkspaceRestoreEntry(name, inspection)) {
+                throw IOException("Blocked unexpected path in backup archive: $name")
+            }
+        }
         val manifest = manifestJson?.let { BackupBundle.decodeManifest(it) }
         val preview = BackupPreview(
             fileName = fileName,
@@ -441,11 +480,13 @@ class RuntimeRepository(
                 targetDir = stagingRoot,
                 maxEntries = TarGzExtractor.BACKUP_MAX_ENTRIES,
                 maxTotalBytes = TarGzExtractor.BACKUP_MAX_TOTAL_BYTES,
+                allowSymlinks = false,
             )
 
             // Reject any restored top-level artifacts outside declared app workspace roots.
             val dataRelPath = session.inspection.n8nDataRootRelPath
-            val extractedDataDir = if (dataRelPath.isEmpty()) {
+            val isLegacyRootContents = dataRelPath.isEmpty()
+            val extractedDataDir = if (isLegacyRootContents) {
                 stagingRoot
             } else {
                 File(stagingRoot, dataRelPath)
@@ -453,8 +494,8 @@ class RuntimeRepository(
 
             val stagedConfig = File(extractedDataDir, ".n8n/config")
             val stagedDb = File(extractedDataDir, ".n8n/database.sqlite")
-            if (!stagedConfig.isFile || stagedConfig.length() == 0L ||
-                !stagedDb.isFile || stagedDb.length() == 0L
+            if (!isRegularFileNoFollow(stagedConfig) || stagedConfig.length() == 0L ||
+                !isRegularFileNoFollow(stagedDb) || stagedDb.length() == 0L
             ) {
                 throw IOException("Restored archive is missing valid .n8n/config or .n8n/database.sqlite.")
             }
@@ -462,20 +503,30 @@ class RuntimeRepository(
             // Preserve existing .pocketdroid_installed marker if archive lacked it.
             val liveMarker = File(liveDir, N8N_MARKER_FILE)
             val stagedMarker = File(extractedDataDir, N8N_MARKER_FILE)
-            if (!stagedMarker.isFile && liveMarker.isFile) {
+            if (!isRegularFileNoFollow(stagedMarker) && isRegularFileNoFollow(liveMarker)) {
                 liveMarker.copyTo(stagedMarker, overwrite = true)
             }
 
-            // Move n8n-data atomically into /root/.n8n
-            val dirToSwap = if (extractedDataDir == stagingRoot) {
-                stagingRoot
-            } else {
-                val siblingStaged = File(parentRoot, ".n8n-restore-ready")
-                if (siblingStaged.exists()) siblingStaged.deleteRecursively()
-                if (!extractedDataDir.renameTo(siblingStaged)) {
-                    extractedDataDir.copyRecursively(siblingStaged, overwrite = true)
+            // Move n8n-data atomically into /root/.n8n.
+            // For LEGACY_ROOT_CONTENTS, copy/move only the validated .n8n subdirectory (plus marker).
+            val dirToSwap = File(parentRoot, ".n8n-restore-ready")
+            if (dirToSwap.exists()) dirToSwap.deleteRecursively()
+            if (isLegacyRootContents) {
+                if (!dirToSwap.mkdirs()) {
+                    throw IOException("Failed to prepare legacy restore staging directory.")
                 }
-                siblingStaged
+                val legacyNestedSrc = File(stagingRoot, ".n8n")
+                val legacyNestedDst = File(dirToSwap, ".n8n")
+                if (!legacyNestedSrc.renameTo(legacyNestedDst)) {
+                    copyDirectoryNoFollow(legacyNestedSrc, legacyNestedDst)
+                }
+                if (isRegularFileNoFollow(stagedMarker)) {
+                    stagedMarker.copyTo(File(dirToSwap, N8N_MARKER_FILE), overwrite = true)
+                }
+            } else {
+                if (!extractedDataDir.renameTo(dirToSwap)) {
+                    copyDirectoryNoFollow(extractedDataDir, dirToSwap)
+                }
             }
 
             val preRestorePath: String?
@@ -487,14 +538,14 @@ class RuntimeRepository(
                 )
                 preRestorePath = preBak?.absolutePath
             } finally {
-                if (dirToSwap != stagingRoot && dirToSwap.exists()) {
+                if (dirToSwap.exists()) {
                     dirToSwap.deleteRecursively()
                 }
             }
 
-            // Enforce chmod 600 on /root/.n8n/.n8n/config (encryption key file).
+            // Enforce chmod 600 on /root/.n8n/.n8n/config (encryption key file), never following symlinks.
             val liveConfig = File(liveDir, ".n8n/config")
-            if (liveConfig.isFile) {
+            if (isRegularFileNoFollow(liveConfig)) {
                 liveConfig.setReadable(false, false)
                 liveConfig.setReadable(true, true)
                 liveConfig.setWritable(false, false)
@@ -513,7 +564,7 @@ class RuntimeRepository(
                     val siblingWf = File(parentRoot, ".n8n-files-restore-ready")
                     if (siblingWf.exists()) siblingWf.deleteRecursively()
                     if (!extractedWfDir.renameTo(siblingWf)) {
-                        extractedWfDir.copyRecursively(siblingWf, overwrite = true)
+                        copyDirectoryNoFollow(extractedWfDir, siblingWf)
                     }
                     try {
                         BackupBundle.swapDirectoryWithRollback(
@@ -615,6 +666,51 @@ class RuntimeRepository(
         private const val EXPORT_TEMP_FILE_NAME = "n8n-backup-export.tmp.tar.gz"
         private const val AUTO_EXPORT_TEMP_FILE_NAME = "n8n-backup-auto-export.tmp.tar.gz"
         private const val IMPORT_TEMP_FILE_NAME = "n8n-backup-import.tmp.tar.gz"
+        const val MAX_BACKUP_IMPORT_BYTES = 512L * 1024L * 1024L
+
+        internal fun isRegularFileNoFollow(file: File): Boolean {
+            return try {
+                OsConstants.S_ISREG(Os.lstat(file.absolutePath).st_mode)
+            } catch (_: ErrnoException) {
+                false
+            } catch (_: Throwable) {
+                !java.nio.file.Files.isSymbolicLink(file.toPath()) && file.isFile
+            }
+        }
+
+        private fun isDirectoryNoFollow(file: File): Boolean {
+            return try {
+                OsConstants.S_ISDIR(Os.lstat(file.absolutePath).st_mode)
+            } catch (_: ErrnoException) {
+                false
+            } catch (_: Throwable) {
+                !java.nio.file.Files.isSymbolicLink(file.toPath()) && file.isDirectory
+            }
+        }
+
+        internal fun copyDirectoryNoFollow(src: File, dst: File) {
+            if (!isDirectoryNoFollow(src)) {
+                throw IOException("Refusing to copy non-directory or symlink: ${src.name}")
+            }
+            if (!dst.exists() && !dst.mkdirs()) {
+                throw IOException("Failed to create restore directory: ${dst.absolutePath}")
+            }
+            val children = src.listFiles() ?: throw IOException("Unable to list restore directory: ${src.name}")
+            for (child in children) {
+                val target = File(dst, child.name)
+                when {
+                    isDirectoryNoFollow(child) -> copyDirectoryNoFollow(child, target)
+                    isRegularFileNoFollow(child) -> {
+                        FileInputStream(child).use { input ->
+                            FileOutputStream(target, false).use { output ->
+                                input.copyTo(output)
+                            }
+                        }
+                    }
+                    else -> throw IOException("Blocked symlink or special file during restore: ${child.name}")
+                }
+            }
+        }
     }
 }
 

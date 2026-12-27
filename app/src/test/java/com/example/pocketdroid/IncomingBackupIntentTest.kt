@@ -63,5 +63,26 @@ class IncomingBackupIntentTest {
                 streamUri = "content://ignored",
             ),
         )
+        assertNull(
+            resolveIncomingBackupUri(
+                action = Intent.ACTION_VIEW,
+                dataUri = "file:///data/user/0/io.github.rithubaran1995_eng.pocketdroid/files/secret",
+                streamUri = null,
+            ),
+        )
+        assertNull(
+            resolveIncomingBackupUri(
+                action = Intent.ACTION_SEND,
+                dataUri = null,
+                streamUri = "file:///sdcard/backup.tar.gz",
+            ),
+        )
+        assertNull(
+            resolveIncomingBackupUri(
+                action = Intent.ACTION_VIEW,
+                dataUri = "https://example.com/backup.tar.gz",
+                streamUri = null,
+            ),
+        )
     }
 }

@@ -55,7 +55,11 @@ class SshTunnelModuleTest {
         )
         assertTrue(lhr.contains("nokey@localhost.run"))
         assertTrue(lhr.contains("-R 80:127.0.0.1:5678"))
-        assertTrue(lhr.contains("StrictHostKeyChecking=no"))
+        assertTrue(lhr.contains("mkdir -p /root/.ssh && chmod 700 /root/.ssh"))
+        assertTrue(lhr.contains("StrictHostKeyChecking=accept-new"))
+        assertTrue(lhr.contains("UserKnownHostsFile=/root/.ssh/pocketdroid_known_hosts"))
+        assertFalse(lhr.contains("StrictHostKeyChecking=no"))
+        assertFalse(lhr.contains("UserKnownHostsFile=/dev/null"))
 
         val pinggy = SshTunnelModule.buildStartCommand(
             provider = SshTunnelModule.PROVIDER_PINGGY,
@@ -64,6 +68,10 @@ class SshTunnelModuleTest {
         assertTrue(pinggy.contains("-p 443"))
         assertTrue(pinggy.contains("free.pinggy.io"))
         assertTrue(pinggy.contains("-R 0:127.0.0.1:5678"))
+        assertTrue(pinggy.contains("mkdir -p /root/.ssh && chmod 700 /root/.ssh"))
+        assertTrue(pinggy.contains("StrictHostKeyChecking=accept-new"))
+        assertTrue(pinggy.contains("UserKnownHostsFile=/root/.ssh/pocketdroid_known_hosts"))
+        assertFalse(pinggy.contains("StrictHostKeyChecking=no"))
 
         val clamped = SshTunnelModule.buildStartCommand(
             provider = "unknown",

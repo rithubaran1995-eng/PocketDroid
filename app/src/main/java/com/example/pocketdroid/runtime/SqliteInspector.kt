@@ -2,10 +2,15 @@ package com.example.pocketdroid.runtime
 
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
+import android.os.StatFs
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.nio.file.Files
 import java.util.UUID
 
 data class SqliteTableInfo(
@@ -35,6 +40,8 @@ data class SqliteSnapshot(
 object SqliteInspector {
 
     const val DEFAULT_ROW_LIMIT = 50
+    const val MAX_SNAPSHOT_BYTES = 512L * 1024L * 1024L
+    const val FREE_SPACE_RESERVE_BYTES = 128L * 1024L * 1024L
     private const val MAX_CELL_CHARS = 200
     private const val IO_BUFFER_SIZE = 32 * 1024
 
@@ -45,14 +52,42 @@ object SqliteInspector {
             lower.endsWith(".db")
     }
 
+    internal fun isRegularFileNoFollow(file: File): Boolean {
+        return try {
+            OsConstants.S_ISREG(Os.lstat(file.absolutePath).st_mode)
+        } catch (_: ErrnoException) {
+            false
+        } catch (_: Throwable) {
+            !Files.isSymbolicLink(file.toPath()) && file.isFile
+        }
+    }
+
     fun openSnapshot(
         sourceFile: File,
         cacheBaseDir: File,
         displayName: String = sourceFile.name,
+        maxSnapshotBytes: Long = MAX_SNAPSHOT_BYTES,
+        availableBytesProvider: ((File) -> Long?)? = ::defaultAvailableBytes,
     ): SqliteSnapshot {
-        if (!sourceFile.isFile) {
-            throw IOException("Database file not found: ${sourceFile.name}")
+        if (!isRegularFileNoFollow(sourceFile)) {
+            throw IOException("Database file not found or is a symlink: ${sourceFile.name}")
         }
+        val sidecars = listOf("-wal", "-shm").mapNotNull { suffix ->
+            val candidate = File(sourceFile.parentFile, "${sourceFile.name}$suffix")
+            if (isRegularFileNoFollow(candidate)) suffix to candidate else null
+        }
+        val plannedBytes = sourceFile.length() + sidecars.sumOf { it.second.length() }
+        val availableBytes = runCatching { availableBytesProvider?.invoke(cacheBaseDir) }.getOrNull()
+        val effectiveLimit = when {
+            availableBytes == null -> maxSnapshotBytes
+            availableBytes <= FREE_SPACE_RESERVE_BYTES ->
+                throw IOException("Not enough free storage to inspect database (at least 128 MB free required)")
+            else -> minOf(maxSnapshotBytes, availableBytes - FREE_SPACE_RESERVE_BYTES)
+        }
+        if (plannedBytes > effectiveLimit) {
+            throw IOException("Database snapshot exceeds maximum allowed size ($effectiveLimit bytes)")
+        }
+
         val inspectRoot = File(cacheBaseDir, "sqlite-inspect")
         inspectRoot.mkdirs()
         val snapshotDir = File(inspectRoot, UUID.randomUUID().toString())
@@ -61,13 +96,16 @@ object SqliteInspector {
         }
 
         try {
+            var copiedTotal = 0L
             val destDb = File(snapshotDir, sourceFile.name)
-            copyFile(sourceFile, destDb)
-            for (suffix in listOf("-wal", "-shm")) {
-                val sidecar = File(sourceFile.parentFile, "${sourceFile.name}$suffix")
-                if (sidecar.isFile) {
-                    copyFile(sidecar, File(snapshotDir, "${sourceFile.name}$suffix"))
-                }
+            copiedTotal = copyFileBounded(sourceFile, destDb, copiedTotal, effectiveLimit)
+            for ((suffix, sidecar) in sidecars) {
+                copiedTotal = copyFileBounded(
+                    src = sidecar,
+                    dst = File(snapshotDir, "${sourceFile.name}$suffix"),
+                    currentTotal = copiedTotal,
+                    maxTotalBytes = effectiveLimit,
+                )
             }
 
             val tables = SQLiteDatabase.openDatabase(
@@ -172,11 +210,37 @@ object SqliteInspector {
         return "\"${identifier.replace("\"", "\"\"")}\""
     }
 
-    private fun copyFile(src: File, dst: File) {
+    private fun defaultAvailableBytes(dir: File): Long? {
+        return runCatching {
+            val target = if (dir.exists()) dir else (dir.parentFile ?: dir)
+            StatFs(target.absolutePath).availableBytes
+        }.getOrNull()
+    }
+
+    private fun copyFileBounded(
+        src: File,
+        dst: File,
+        currentTotal: Long,
+        maxTotalBytes: Long,
+    ): Long {
+        if (!isRegularFileNoFollow(src)) {
+            throw IOException("Refusing to copy symlink or non-regular file: ${src.name}")
+        }
+        val buffer = ByteArray(IO_BUFFER_SIZE)
+        var total = currentTotal
         FileInputStream(src).use { input ->
             FileOutputStream(dst).use { output ->
-                input.copyTo(output, bufferSize = IO_BUFFER_SIZE)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    total += read
+                    if (total > maxTotalBytes) {
+                        throw IOException("Database snapshot exceeds maximum allowed size ($maxTotalBytes bytes)")
+                    }
+                    output.write(buffer, 0, read)
+                }
             }
         }
+        return total
     }
 }

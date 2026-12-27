@@ -260,19 +260,21 @@ class SshTunnelModule : Module {
 
         internal fun buildStartCommand(provider: String, targetPort: Int): String {
             val safePort = targetPort.coerceIn(1, 65535)
+            val sshSetup = "mkdir -p /root/.ssh && chmod 700 /root/.ssh && "
+            val hostKeyOpts = "-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/root/.ssh/pocketdroid_known_hosts "
             return when (normalizeProvider(provider)) {
                 PROVIDER_PINGGY ->
-                    "exec ssh -T -p 443 " +
-                        "-o StrictHostKeyChecking=no " +
-                        "-o UserKnownHostsFile=/dev/null " +
+                    sshSetup +
+                        "exec ssh -T -p 443 " +
+                        hostKeyOpts +
                         "-o ServerAliveInterval=30 " +
                         "-o ServerAliveCountMax=3 " +
                         "-o ExitOnForwardFailure=yes " +
                         "-R 0:127.0.0.1:$safePort free.pinggy.io"
                 else ->
-                    "exec ssh -T " +
-                        "-o StrictHostKeyChecking=no " +
-                        "-o UserKnownHostsFile=/dev/null " +
+                    sshSetup +
+                        "exec ssh -T " +
+                        hostKeyOpts +
                         "-o ServerAliveInterval=30 " +
                         "-o ServerAliveCountMax=3 " +
                         "-o ExitOnForwardFailure=yes " +

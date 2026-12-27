@@ -2,6 +2,7 @@ package com.example.pocketdroid.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.pocketdroid.LogStore
 import com.example.pocketdroid.data.CliLine
 import com.example.pocketdroid.data.CliRepository
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -147,9 +148,9 @@ class CliViewModel(
     }
 
     fun onCopyOutput() {
-        val text = _uiState.value.lines.joinToString("\n") { it.text }
-        if (text.isNotEmpty()) {
-            _uiState.update { it.copy(copyTextEvent = text) }
+        val raw = _uiState.value.lines.joinToString("\n") { it.text }
+        if (raw.isNotEmpty()) {
+            _uiState.update { it.copy(copyTextEvent = LogStore.redactSensitiveText(raw)) }
         }
     }
 

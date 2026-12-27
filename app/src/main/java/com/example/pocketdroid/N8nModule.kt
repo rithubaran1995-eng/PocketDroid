@@ -552,11 +552,18 @@ class N8nModule : Module {
             allowLanAccess: Boolean = true,
             webhookBaseUrl: String = "",
         ): Map<String, String> = buildMap {
+            val trimmedWebhookUrl = webhookBaseUrl.trim()
+            val hasValidWebhookUrl = trimmedWebhookUrl.isNotEmpty() &&
+                com.example.pocketdroid.data.LocalNetworkAddressMonitor.isValidWebhookAddress(trimmedWebhookUrl)
+            val useSecureCookie = !allowLanAccess &&
+                hasValidWebhookUrl &&
+                trimmedWebhookUrl.startsWith("https://", ignoreCase = true)
+
             put("N8N_PORT", port.toString())
             put("N8N_LISTEN_ADDRESS", if (allowLanAccess) "0.0.0.0" else "127.0.0.1")
             put("N8N_USER_FOLDER", "/root/.n8n")
             put("N8N_RESTRICT_FILE_ACCESS_TO", "/root/.n8n-files")
-            put("N8N_SECURE_COOKIE", "false")
+            put("N8N_SECURE_COOKIE", if (useSecureCookie) "true" else "false")
             put("NODE_OPTIONS", buildNodeOptions(maxOldSpaceMb))
             put("NODE_COMPILE_CACHE", NODE_COMPILE_CACHE_DIR)
             put("DB_SQLITE_POOL_SIZE", "4")
@@ -575,10 +582,7 @@ class N8nModule : Module {
             put("EXECUTIONS_DATA_SAVE_ON_ERROR", "all")
             put("N8N_GRACEFUL_SHUTDOWN_TIMEOUT", "15")
 
-            val trimmedWebhookUrl = webhookBaseUrl.trim()
-            if (trimmedWebhookUrl.isNotEmpty() &&
-                com.example.pocketdroid.data.LocalNetworkAddressMonitor.isValidWebhookAddress(trimmedWebhookUrl)
-            ) {
+            if (hasValidWebhookUrl) {
                 put("N8N_WEBHOOK_URL", trimmedWebhookUrl)
                 put("N8N_EDITOR_BASE_URL", trimmedWebhookUrl)
             }

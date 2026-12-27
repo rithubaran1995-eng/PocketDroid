@@ -19,6 +19,9 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -47,6 +50,7 @@ data class DdnsUpdateResult(
 object DynamicDnsUpdater {
     private const val TAG = "DynamicDNS"
     private const val TIMEOUT_MS = 5_000
+    internal const val MAX_HTTP_BODY_BYTES = 64 * 1024
     private val IP_CHECK_URLS = listOf(
         "https://api.ipify.org",
         "https://ifconfig.me/ip",
@@ -258,11 +262,27 @@ object DynamicDnsUpdater {
         return try {
             val code = conn.responseCode
             val stream = if (code in 200..399) conn.inputStream else conn.errorStream
-            val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            val body = stream?.use { readLimitedUtf8(it, MAX_HTTP_BODY_BYTES) }.orEmpty()
             HttpResp(code, body)
         } finally {
             conn.disconnect()
         }
+    }
+
+    internal fun readLimitedUtf8(input: InputStream, maxBytes: Int = MAX_HTTP_BODY_BYTES): String {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(4096)
+        var total = 0
+        while (true) {
+            val read = input.read(buffer)
+            if (read <= 0) break
+            total += read
+            if (total > maxBytes) {
+                throw IOException("HTTP response exceeded maximum allowed size ($maxBytes bytes)")
+            }
+            out.write(buffer, 0, read)
+        }
+        return out.toString(Charsets.UTF_8.name())
     }
 
     internal fun isValidIpv4(raw: String): Boolean {

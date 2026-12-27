@@ -82,6 +82,29 @@ class N8nModuleTest {
         )
         assertFalse(invalidWebhookIgnored.containsKey("N8N_WEBHOOK_URL"))
         assertFalse(invalidWebhookIgnored.containsKey("N8N_EDITOR_BASE_URL"))
+
+        // Secure cookie is enabled only when LAN access is OFF and a valid HTTPS webhook URL is configured.
+        val secureHttps = N8nModule.buildStartEnvironment(
+            port = 5678,
+            allowLanAccess = false,
+            webhookBaseUrl = "https://n8n.example.com/",
+        )
+        assertEquals("true", secureHttps["N8N_SECURE_COOKIE"])
+        assertEquals("127.0.0.1", secureHttps["N8N_LISTEN_ADDRESS"])
+
+        val lanOnWithHttps = N8nModule.buildStartEnvironment(
+            port = 5678,
+            allowLanAccess = true,
+            webhookBaseUrl = "https://n8n.example.com/",
+        )
+        assertEquals("false", lanOnWithHttps["N8N_SECURE_COOKIE"])
+
+        val lanOffWithHttp = N8nModule.buildStartEnvironment(
+            port = 5678,
+            allowLanAccess = false,
+            webhookBaseUrl = "http://100.77.32.119:5678/",
+        )
+        assertEquals("false", lanOffWithHttp["N8N_SECURE_COOKIE"])
     }
 
     @Test

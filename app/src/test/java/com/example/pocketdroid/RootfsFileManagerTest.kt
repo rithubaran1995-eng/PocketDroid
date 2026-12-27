@@ -263,4 +263,62 @@ class RootfsFileManagerTest {
         assertFalse(RootfsFileManager.isCriticalDeletePath("/tmp/scratch.txt"))
         assertFalse(RootfsFileManager.isCriticalDeletePath("/root/notes.md"))
     }
+
+    @Test
+    fun activeN8nGuardBlocksDeletingRootAndEnforcesImportBounds() {
+        val rootfs = tempFolder.newFolder("rootfs-root-guard")
+        val n8nDir = File(rootfs, "root/.n8n/.n8n").apply { mkdirs() }
+        File(n8nDir, "database.sqlite").writeText("db")
+        File(n8nDir, "config").writeText("{}")
+
+        var n8nRunning = true
+        val manager = RootfsFileManager(rootfs, isN8nRunning = { n8nRunning })
+
+        // Deleting /root while n8n is running must be blocked.
+        val rootDelete = manager.delete("/root")
+        assertTrue(rootDelete.isFailure)
+        assertTrue(rootDelete.exceptionOrNull()?.message?.contains("Stop n8n") == true)
+        assertTrue(File(rootfs, "root/.n8n/.n8n/database.sqlite").exists())
+
+        // importFromStream enforces maxBytes and low free space reserve.
+        val oversized = ByteArrayInputStream(ByteArray(32) { 1 })
+        val capFailure = manager.importFromStream(
+            parentAlpinePath = "/root",
+            fileName = "too-big.bin",
+            input = oversized,
+            maxBytes = 10L,
+            availableBytesProvider = { null },
+        )
+        assertTrue(capFailure.isFailure)
+        assertTrue(capFailure.exceptionOrNull()?.message?.contains("maximum allowed size") == true)
+        assertFalse(File(rootfs, "root/too-big.bin").exists())
+
+        val lowSpaceFailure = manager.importFromStream(
+            parentAlpinePath = "/root",
+            fileName = "no-space.bin",
+            input = ByteArrayInputStream(byteArrayOf(1, 2, 3)),
+            availableBytesProvider = { 64L * 1024L * 1024L },
+        )
+        assertTrue(lowSpaceFailure.isFailure)
+        assertTrue(lowSpaceFailure.exceptionOrNull()?.message?.contains("Not enough free storage") == true)
+
+        // When symlink exists pointing at live n8n config, writeTextFile checks canonical target.
+        val linkPath = File(rootfs, "tmp/config-link").apply { parentFile?.mkdirs() }
+        val symlinkCreated = runCatching {
+            java.nio.file.Files.createSymbolicLink(
+                linkPath.toPath(),
+                File(n8nDir, "config").toPath(),
+            )
+            true
+        }.getOrDefault(false)
+        if (symlinkCreated) {
+            val viaSymlink = manager.writeTextFile("/tmp/config-link", "{\"hack\":true}")
+            assertTrue(viaSymlink.isFailure)
+            assertTrue(viaSymlink.exceptionOrNull()?.message?.contains("Stop n8n") == true)
+        }
+
+        // Once stopped, /root deletion is allowed (unit test temp folder only).
+        n8nRunning = false
+        assertTrue(manager.delete("/root").isSuccess)
+    }
 }

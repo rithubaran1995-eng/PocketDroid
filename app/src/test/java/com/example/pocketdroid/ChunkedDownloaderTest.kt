@@ -165,4 +165,40 @@ class ChunkedDownloaderTest {
             server.stop(0)
         }
     }
+
+    @Test
+    fun rejectsDownloadsExceedingMaxBytes() {
+        val payload = ByteArray(1024) { 7 }
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/big.tar.gz") { exchange ->
+            if (exchange.requestMethod == "HEAD") {
+                exchange.responseHeaders.add("Content-Length", payload.size.toString())
+                exchange.sendResponseHeaders(200, -1)
+            } else {
+                exchange.sendResponseHeaders(200, payload.size.toLong())
+                exchange.responseBody.use { out -> out.write(payload) }
+            }
+            exchange.close()
+        }
+        server.start()
+        try {
+            val port = server.address.port
+            val outFile = File(tempFolder.root, "big.tar.gz")
+            val chunkDir = File(tempFolder.root, ".chunks-big")
+            val downloader = ChunkedDownloader(parallelism = 2, requireHttps = false)
+            val err = runCatching {
+                runBlocking {
+                    downloader.download(
+                        urlString = "http://127.0.0.1:$port/big.tar.gz",
+                        outputFile = outFile,
+                        chunkDir = chunkDir,
+                        maxBytes = 512L,
+                    )
+                }
+            }.exceptionOrNull()
+            assertTrue(err?.message?.contains("exceeds maximum allowed limit") == true)
+        } finally {
+            server.stop(0)
+        }
+    }
 }

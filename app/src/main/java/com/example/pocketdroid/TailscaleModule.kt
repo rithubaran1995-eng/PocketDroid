@@ -1,6 +1,7 @@
 package com.example.pocketdroid
 
 import android.content.Context
+import android.system.Os
 import android.util.Log
 import com.example.pocketdroid.network.RouteCheckKind
 import com.example.pocketdroid.network.RouteCheckResult
@@ -15,6 +16,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
+import java.net.URI
 import java.util.concurrent.atomic.AtomicBoolean
 
 class TailscaleModule : Module {
@@ -88,6 +90,12 @@ class TailscaleModule : Module {
         paths = runtimePaths
         executor = ProotExecutor(appContext, runtimePaths)
         preferences = AppPreferences(appContext)
+        if (!isRunning()) {
+            runCatching {
+                val authKeyFile = File(runtimePaths.rootfsDir, AUTH_KEY_REL_PATH)
+                if (authKeyFile.exists()) authKeyFile.delete()
+            }
+        }
     }
 
     override fun isInstalled(): Boolean {
@@ -188,12 +196,7 @@ class TailscaleModule : Module {
             // Always remove any stale auth key left over from a prior force-kill.
             if (authKeyFile.exists()) authKeyFile.delete()
             if (useAuthKeyFile) {
-                authKeyFile.parentFile?.mkdirs()
-                authKeyFile.writeText(authKey)
-                authKeyFile.setReadable(false, false)
-                authKeyFile.setReadable(true, true)
-                authKeyFile.setWritable(false, false)
-                authKeyFile.setWritable(true, true)
+                writeOwnerOnlyFile(authKeyFile, authKey)
                 LogStore.append(
                     TAG,
                     "Starting tailscaled (--tun=userspace-networking) with encrypted auth key",
@@ -379,7 +382,7 @@ class TailscaleModule : Module {
             return
         }
         if (tailscaleIpv4 == null) {
-            val url = parseLoginUrl(line)
+            val url = parseLoginUrl(line, preferences?.tailscaleLoginServer.orEmpty())
             if (url != null && url != loginUrl) {
                 loginUrl = url
                 Log.i(TAG, "Tailscale login URL ready (tap Sign in to Tailscale)")
@@ -482,8 +485,45 @@ class TailscaleModule : Module {
 
         internal fun singleQuote(value: String): String = "'${value.replace("'", "'\\''")}'"
 
-        internal fun parseLoginUrl(line: String): String? {
-            return LOGIN_URL_REGEX.find(line)?.value
+        private const val DEFAULT_LOGIN_HOST = "login.tailscale.com"
+
+        private fun writeOwnerOnlyFile(file: File, content: String) {
+            val parent = file.parentFile
+            if (parent != null) {
+                parent.mkdirs()
+                parent.setReadable(false, false)
+                parent.setReadable(true, true)
+                parent.setWritable(false, false)
+                parent.setWritable(true, true)
+                parent.setExecutable(false, false)
+                parent.setExecutable(true, true)
+                runCatching { Os.chmod(parent.absolutePath, 448) } // 0700
+            }
+            if (file.exists()) file.delete()
+            file.createNewFile()
+            file.setReadable(false, false)
+            file.setReadable(true, true)
+            file.setWritable(false, false)
+            file.setWritable(true, true)
+            file.setExecutable(false, false)
+            runCatching { Os.chmod(file.absolutePath, 384) } // 0600
+            file.writeText(content)
+        }
+
+        internal fun parseLoginUrl(line: String, configuredLoginServer: String = ""): String? {
+            val expectedHost = configuredLoginServer.trim()
+                .takeIf { it.isNotEmpty() }
+                ?.let { runCatching { URI(it).host?.lowercase() }.getOrNull() }
+                ?.takeIf { it.isNotBlank() }
+                ?: DEFAULT_LOGIN_HOST
+            for (match in LOGIN_URL_REGEX.findAll(line)) {
+                val candidate = match.value
+                val candidateHost = runCatching { URI(candidate).host?.lowercase() }.getOrNull()
+                if (candidateHost != null && candidateHost == expectedHost) {
+                    return candidate
+                }
+            }
+            return null
         }
 
         internal fun parseTailscaleIpv4(line: String): String? {
@@ -549,11 +589,22 @@ class TailscaleModule : Module {
             if (trimmed.any { it.isWhitespace() } || SHELL_META_REGEX.containsMatchIn(trimmed)) {
                 return "Login server must be a valid URL without spaces or shell characters."
             }
-            val lower = trimmed.lowercase()
-            if (!lower.startsWith("https://") && !lower.startsWith("http://")) {
-                return "Login server must start with https:// or http://."
+            val uri = runCatching { URI(trimmed) }.getOrNull()
+                ?: return "Login server must be a valid URL."
+            val scheme = uri.scheme?.lowercase()
+            val host = uri.host?.lowercase()
+            if (host.isNullOrBlank()) {
+                return "Login server must include a valid hostname."
             }
-            return null
+            return when (scheme) {
+                "https" -> null
+                "http" -> if (host == "localhost" || host == "127.0.0.1") {
+                    null
+                } else {
+                    "Login server must use https:// (http:// is allowed only for localhost/127.0.0.1)."
+                }
+                else -> "Login server must start with https://."
+            }
         }
 
         internal fun validateTargetPort(raw: String): String? {

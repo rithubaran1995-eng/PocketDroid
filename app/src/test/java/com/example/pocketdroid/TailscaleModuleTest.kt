@@ -45,8 +45,11 @@ class TailscaleModuleTest {
     fun validateLoginServerRejectsShellMetacharacters() {
         assertNull(TailscaleModule.validateLoginServer(""))
         assertNull(TailscaleModule.validateLoginServer("https://headscale.example.com"))
-        assertNull(TailscaleModule.validateLoginServer("http://192.168.1.5:8080"))
+        assertNull(TailscaleModule.validateLoginServer("http://localhost:8080"))
+        assertNull(TailscaleModule.validateLoginServer("http://127.0.0.1:8080"))
 
+        assertNotNull(TailscaleModule.validateLoginServer("http://192.168.1.5:8080"))
+        assertNotNull(TailscaleModule.validateLoginServer("http://headscale.example.com"))
         assertNotNull(TailscaleModule.validateLoginServer("https://hs.example.com;id"))
         assertNotNull(TailscaleModule.validateLoginServer("https://hs.example.com\$(whoami)"))
         assertNotNull(TailscaleModule.validateLoginServer("https://hs.example.com`id`"))
@@ -62,7 +65,20 @@ class TailscaleModuleTest {
         )
         assertEquals(
             "https://hs.example.com/register/abc123def",
-            TailscaleModule.parseLoginUrl("Open https://hs.example.com/register/abc123def in browser"),
+            TailscaleModule.parseLoginUrl(
+                line = "Open https://hs.example.com/register/abc123def in browser",
+                configuredLoginServer = "https://hs.example.com",
+            ),
+        )
+        // Reject /register/ links on unexpected hosts to prevent phishing.
+        assertNull(
+            TailscaleModule.parseLoginUrl("Open https://evil.example.net/register/abc123def in browser")
+        )
+        assertNull(
+            TailscaleModule.parseLoginUrl(
+                line = "Open https://evil.example.net/register/abc123def in browser",
+                configuredLoginServer = "https://hs.example.com",
+            )
         )
         assertNull(TailscaleModule.parseLoginUrl("No link here"))
     }

@@ -41,9 +41,24 @@ class CloudflareTunnelModuleTest {
 
     @Test
     fun buildCommandsUseExpectedFlagsAndNeverEmbedToken() {
+        assertEquals("2026.12.2", CloudflareTunnelModule.PINNED_VERSION)
+        assertEquals(
+            "4dcab96c353485a9b7f3919c2762f2875560553469460c821a696b6f16e2d947",
+            CloudflareTunnelModule.PINNED_SHA256,
+        )
+        assertTrue(
+            CloudflareTunnelModule.DOWNLOAD_URL.contains("/releases/download/${CloudflareTunnelModule.PINNED_VERSION}/cloudflared-linux-arm64")
+        )
+        assertFalse(CloudflareTunnelModule.DOWNLOAD_URL.contains("/releases/latest/"))
+
         val installCmd = CloudflareTunnelModule.buildInstallCommand()
-        assertTrue(installCmd.contains("cloudflared-linux-arm64"))
-        assertTrue(installCmd.contains("/usr/local/bin/cloudflared"))
+        assertTrue(installCmd.contains(CloudflareTunnelModule.DOWNLOAD_URL))
+        assertTrue(installCmd.contains("${CloudflareTunnelModule.PINNED_SHA256}  /usr/local/bin/cloudflared.tmp"))
+        assertTrue(installCmd.contains("sha256sum -c -"))
+        val shaIdx = installCmd.indexOf("sha256sum -c -")
+        val chmodIdx = installCmd.indexOf("chmod +x /usr/local/bin/cloudflared.tmp")
+        val mvIdx = installCmd.indexOf("mv /usr/local/bin/cloudflared.tmp /usr/local/bin/cloudflared")
+        assertTrue(shaIdx >= 0 && chmodIdx > shaIdx && mvIdx > chmodIdx)
         assertTrue(installCmd.contains("--version"))
 
         val quickCmd = CloudflareTunnelModule.buildStartCommand(targetPort = 5678, useTokenFile = false)

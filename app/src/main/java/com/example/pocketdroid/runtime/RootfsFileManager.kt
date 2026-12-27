@@ -1,5 +1,6 @@
 package com.example.pocketdroid.runtime
 
+import android.os.StatFs
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileInputStream
@@ -216,7 +217,16 @@ class RootfsFileManager(
             throw IOException("Item does not exist: $normalized")
         }
         val parentDir = source.parentFile ?: throw IOException("No parent directory for $normalized")
-        assertWithinJail(parentDir.canonicalFile)
+        val canonicalParent = parentDir.canonicalFile
+        assertWithinJail(canonicalParent)
+        val canonicalSourceAlpine = joinAlpinePath(toAlpinePath(canonicalParent), source.name)
+        assertNotActiveN8nFile(canonicalSourceAlpine)
+        val canonicalDestAlpine = joinAlpinePath(toAlpinePath(canonicalParent), trimmed)
+        assertNotActiveN8nFile(canonicalDestAlpine)
+        // If source is a symlink, also guard against renaming a symlink that points to a live n8n path.
+        if (linkProbe.readLinkTarget(source) == null) {
+            assertNotActiveN8nFile(toAlpinePath(source.canonicalFile))
+        }
         val target = File(parentDir, trimmed)
         if (target.exists() || linkProbe.readLinkTarget(target) != null) {
             throw IOException("An item named '$trimmed' already exists.")
@@ -232,8 +242,13 @@ class RootfsFileManager(
         if (normalized == "/") {
             throw SecurityException("Refusing to delete the Alpine root directory '/'.")
         }
-        assertNotActiveN8nFile(normalized)
+        assertNotActiveN8nDeleteTarget(normalized)
         val target = resolveSafeNoFollowLeaf(normalized)
+        val parentDir = target.parentFile
+        if (parentDir != null) {
+            val canonicalTargetAlpine = joinAlpinePath(toAlpinePath(parentDir.canonicalFile), target.name)
+            assertNotActiveN8nDeleteTarget(canonicalTargetAlpine)
+        }
         if (!target.exists() && linkProbe.readLinkTarget(target) == null) {
             throw IOException("Item does not exist: $normalized")
         }
@@ -293,6 +308,7 @@ class RootfsFileManager(
         val normalized = normalizeAlpinePath(alpinePath)
         assertNotActiveN8nFile(normalized)
         val target = resolveSafe(normalized)
+        assertNotActiveN8nFile(toAlpinePath(target))
         if (target.isDirectory) {
             throw IOException("Cannot overwrite directory: $normalized")
         }
@@ -349,6 +365,8 @@ class RootfsFileManager(
         parentAlpinePath: String,
         fileName: String,
         input: InputStream,
+        maxBytes: Long = MAX_IMPORT_FILE_BYTES,
+        availableBytesProvider: ((File) -> Long?)? = ::defaultAvailableBytes,
     ): Result<String> = runCatching {
         val trimmed = fileName.trim()
         validateSingleName(trimmed)
@@ -359,11 +377,32 @@ class RootfsFileManager(
             throw IOException("Destination is not a directory: $parentAlpinePath")
         }
         val target = File(parentHost, trimmed)
-        assertWithinJail(target.canonicalFile)
+        val canonicalTarget = target.canonicalFile
+        assertWithinJail(canonicalTarget)
+        assertNotActiveN8nFile(toAlpinePath(canonicalTarget))
+
+        val availableBytes = runCatching { availableBytesProvider?.invoke(parentHost) }.getOrNull()
+        val effectiveLimit = when {
+            availableBytes == null -> maxBytes
+            availableBytes <= FREE_SPACE_RESERVE_BYTES ->
+                throw IOException("Not enough free storage to import file (at least 128 MB free required)")
+            else -> minOf(maxBytes, availableBytes - FREE_SPACE_RESERVE_BYTES)
+        }
+
         val tempFile = File(parentHost, ".pd_import_${System.nanoTime()}")
         try {
             FileOutputStream(tempFile).use { out ->
-                input.copyTo(out, bufferSize = IO_BUFFER_SIZE)
+                val buffer = ByteArray(IO_BUFFER_SIZE)
+                var total = 0L
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    total += read
+                    if (total > effectiveLimit) {
+                        throw IOException("Imported file exceeds maximum allowed size ($effectiveLimit bytes)")
+                    }
+                    out.write(buffer, 0, read)
+                }
             }
             if (!tempFile.renameTo(target)) {
                 FileInputStream(tempFile).use { src ->
@@ -378,6 +417,13 @@ class RootfsFileManager(
             }
         }
         joinAlpinePath(parentAlpinePath, trimmed)
+    }
+
+    private fun defaultAvailableBytes(dir: File): Long? {
+        return runCatching {
+            val target = if (dir.exists()) dir else (dir.parentFile ?: dir)
+            StatFs(target.absolutePath).availableBytes
+        }.getOrNull()
     }
 
     fun exportToStream(
@@ -466,6 +512,16 @@ class RootfsFileManager(
         }
     }
 
+    private fun assertNotActiveN8nDeleteTarget(normalizedAlpinePath: String) {
+        if (isN8nRunning() &&
+            (isProtectedLiveN8nPath(normalizedAlpinePath) ||
+                normalizedAlpinePath == "/root" ||
+                "/root/.n8n".startsWith("$normalizedAlpinePath/"))
+        ) {
+            throw IOException(ACTIVE_N8N_WRITE_ERROR)
+        }
+    }
+
     private fun assertNoParentTraversal(normalizedPath: String) {
         if (normalizedPath.split('/').any { it == ".." }) {
             throw SecurityException("Blocked path traversal attempt: $normalizedPath")
@@ -491,6 +547,8 @@ class RootfsFileManager(
 
     companion object {
         const val MAX_TEXT_FILE_BYTES = 512L * 1024L
+        const val MAX_IMPORT_FILE_BYTES = 512L * 1024L * 1024L
+        const val FREE_SPACE_RESERVE_BYTES = 128L * 1024L * 1024L
         const val ACTIVE_N8N_WRITE_ERROR = "Stop n8n before modifying its database or config"
         private const val IO_BUFFER_SIZE = 16 * 1024
         private val MULTI_SLASH_REGEX = Regex("/+")

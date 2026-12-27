@@ -1,5 +1,6 @@
 package com.example.pocketdroid.runtime
 
+import android.system.Os
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
 import org.apache.commons.compress.compressors.gzip.GzipCompressorOutputStream
@@ -9,6 +10,7 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermission
 
 object TarGzArchiver {
 
@@ -148,7 +150,7 @@ object TarGzArchiver {
                         continue
                     }
                     val dirEntry = TarArchiveEntry("$relativePath/").apply {
-                        mode = DIR_MODE
+                        mode = readPosixMode(child, isDirectory = true)
                         modTime = java.util.Date(child.lastModified().coerceAtLeast(0L))
                     }
                     tar.putArchiveEntry(dirEntry)
@@ -167,7 +169,7 @@ object TarGzArchiver {
                     val snapshotSize = snapshotFile(child, entrySnapshot)
                     val fileEntry = TarArchiveEntry(relativePath).apply {
                         size = snapshotSize
-                        mode = if (child.canExecute()) EXEC_FILE_MODE else REGULAR_FILE_MODE
+                        mode = readPosixMode(child, isDirectory = false)
                         modTime = java.util.Date(child.lastModified().coerceAtLeast(0L))
                     }
                     tar.putArchiveEntry(fileEntry)
@@ -192,6 +194,41 @@ object TarGzArchiver {
         return bytesCopied
     }
 
+    private fun readPosixMode(file: File, isDirectory: Boolean): Int {
+        val typeBit = if (isDirectory) DIR_TYPE_BIT else FILE_TYPE_BIT
+        val lstatPerm = runCatching {
+            Os.lstat(file.absolutePath).st_mode and PERM_MASK
+        }.getOrNull()
+        if (lstatPerm != null && lstatPerm > 0) {
+            return typeBit or lstatPerm
+        }
+        val nioPerm = runCatching {
+            var bits = 0
+            val perms = Files.getPosixFilePermissions(file.toPath())
+            if (PosixFilePermission.OWNER_READ in perms) bits = bits or 0b100_000_000
+            if (PosixFilePermission.OWNER_WRITE in perms) bits = bits or 0b010_000_000
+            if (PosixFilePermission.OWNER_EXECUTE in perms) bits = bits or 0b001_000_000
+            if (PosixFilePermission.GROUP_READ in perms) bits = bits or 0b000_100_000
+            if (PosixFilePermission.GROUP_WRITE in perms) bits = bits or 0b000_010_000
+            if (PosixFilePermission.GROUP_EXECUTE in perms) bits = bits or 0b000_001_000
+            if (PosixFilePermission.OTHERS_READ in perms) bits = bits or 0b000_000_100
+            if (PosixFilePermission.OTHERS_WRITE in perms) bits = bits or 0b000_000_010
+            if (PosixFilePermission.OTHERS_EXECUTE in perms) bits = bits or 0b000_000_001
+            bits
+        }.getOrNull()
+        if (nioPerm != null && nioPerm > 0) {
+            return typeBit or nioPerm
+        }
+        return when {
+            isDirectory -> DIR_MODE
+            file.canExecute() -> EXEC_FILE_MODE
+            else -> REGULAR_FILE_MODE
+        }
+    }
+
+    private const val PERM_MASK = 0x1FF // 0777
+    private const val DIR_TYPE_BIT = 0x4000
+    private const val FILE_TYPE_BIT = 0x8000
     private const val DIR_MODE = 0x41ED // 040755
     private const val REGULAR_FILE_MODE = 0x81A4 // 0100644
     private const val EXEC_FILE_MODE = 0x81ED // 0100755

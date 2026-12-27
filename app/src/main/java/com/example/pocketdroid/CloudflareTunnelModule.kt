@@ -1,6 +1,7 @@
 package com.example.pocketdroid
 
 import android.content.Context
+import android.system.Os
 import android.util.Log
 import com.example.pocketdroid.runtime.ProcessManager
 import com.example.pocketdroid.runtime.ProotExecutor
@@ -73,6 +74,12 @@ class CloudflareTunnelModule : Module {
         paths = runtimePaths
         executor = ProotExecutor(appContext, runtimePaths)
         preferences = AppPreferences(appContext)
+        if (!isRunning()) {
+            runCatching {
+                val tokenFile = File(runtimePaths.rootfsDir, TOKEN_FILE_REL_PATH)
+                if (tokenFile.exists()) tokenFile.delete()
+            }
+        }
     }
 
     override fun isInstalled(): Boolean {
@@ -156,20 +163,15 @@ class CloudflareTunnelModule : Module {
         val useTokenFile = token.isNotEmpty()
         usingNamedTunnel = useTokenFile
 
+        val tokenFile = File(runtimePaths.rootfsDir, TOKEN_FILE_REL_PATH)
         try {
-            val tokenFile = File(runtimePaths.rootfsDir, TOKEN_FILE_REL_PATH)
+            if (tokenFile.exists()) {
+                tokenFile.delete()
+            }
             if (useTokenFile) {
-                tokenFile.parentFile?.mkdirs()
-                tokenFile.writeText(token)
-                tokenFile.setReadable(false, false)
-                tokenFile.setReadable(true, true)
-                tokenFile.setWritable(false, false)
-                tokenFile.setWritable(true, true)
+                writeOwnerOnlyFile(tokenFile, token)
                 LogStore.append(TAG, "Starting Cloudflare named tunnel (token read from protected file)", LogStore.Level.INFO)
             } else {
-                if (tokenFile.exists()) {
-                    tokenFile.delete()
-                }
                 LogStore.append(TAG, "Starting Cloudflare quick tunnel to http://127.0.0.1:$targetPort", LogStore.Level.INFO)
             }
 
@@ -185,6 +187,7 @@ class CloudflareTunnelModule : Module {
                 cmdlineSignature = "cloudflared",
             )
         } catch (e: Exception) {
+            runCatching { if (tokenFile.exists()) tokenFile.delete() }
             val message = e.message ?: e::class.java.simpleName
             lastError = message
             failedReason = message
@@ -262,8 +265,10 @@ class CloudflareTunnelModule : Module {
     companion object {
         const val MODULE_ID = "cloudflared"
         const val STARTUP_GRACE_MS = 90_000L
+        const val PINNED_VERSION = "2026.12.2"
+        const val PINNED_SHA256 = "4dcab96c353485a9b7f3919c2762f2875560553469460c821a696b6f16e2d947"
         const val DOWNLOAD_URL =
-            "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-arm64"
+            "https://github.com/cloudflare/cloudflared/releases/download/$PINNED_VERSION/cloudflared-linux-arm64"
 
         private const val TAG = "cloudflared"
         private const val CLOUDFLARED_BIN_REL_PATH = "usr/local/bin/cloudflared"
@@ -276,6 +281,7 @@ class CloudflareTunnelModule : Module {
             "apk add --no-cache ca-certificates wget && " +
                 "mkdir -p /root/.cloudflared && " +
                 "wget -q --tries=3 --timeout=30 -O /usr/local/bin/cloudflared.tmp $DOWNLOAD_URL && " +
+                "echo '$PINNED_SHA256  /usr/local/bin/cloudflared.tmp' | sha256sum -c - && " +
                 "chmod +x /usr/local/bin/cloudflared.tmp && " +
                 "mv /usr/local/bin/cloudflared.tmp /usr/local/bin/cloudflared && " +
                 "/usr/local/bin/cloudflared --version || (rm -f /usr/local/bin/cloudflared.tmp; exit 1)"
@@ -305,6 +311,29 @@ class CloudflareTunnelModule : Module {
                 return "Tunnel token cannot contain spaces or line breaks."
             }
             return null
+        }
+
+        private fun writeOwnerOnlyFile(file: File, content: String) {
+            val parent = file.parentFile
+            if (parent != null) {
+                parent.mkdirs()
+                parent.setReadable(false, false)
+                parent.setReadable(true, true)
+                parent.setWritable(false, false)
+                parent.setWritable(true, true)
+                parent.setExecutable(false, false)
+                parent.setExecutable(true, true)
+                runCatching { Os.chmod(parent.absolutePath, 448) } // 0700
+            }
+            if (file.exists()) file.delete()
+            file.createNewFile()
+            file.setReadable(false, false)
+            file.setReadable(true, true)
+            file.setWritable(false, false)
+            file.setWritable(true, true)
+            file.setExecutable(false, false)
+            runCatching { Os.chmod(file.absolutePath, 384) } // 0600
+            file.writeText(content)
         }
 
         internal fun validateTargetPort(raw: String): String? {

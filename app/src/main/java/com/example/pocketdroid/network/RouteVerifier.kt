@@ -108,7 +108,13 @@ object RouteVerifier {
                 if (code in REDIRECT_CODES && attempt < MAX_REDIRECTS) {
                     val location = conn.getHeaderField("Location")
                     if (!location.isNullOrBlank()) {
-                        currentUrl = URI(currentUrl).resolve(location).toString()
+                        val resolved = URI(currentUrl).resolve(location).toString()
+                        validateRedirectTarget(
+                            initialUrl = initialUrl,
+                            currentUrl = currentUrl,
+                            resolvedTarget = resolved,
+                        )
+                        currentUrl = resolved
                         return@repeat
                     }
                 }
@@ -142,6 +148,57 @@ object RouteVerifier {
         if (scheme != "http" && scheme != "https") return null
         if (uri.host.isNullOrBlank()) return null
         return trimmed.trimEnd('/')
+    }
+
+    internal fun validateRedirectTarget(
+        initialUrl: String,
+        currentUrl: String,
+        resolvedTarget: String,
+        addressResolver: (String) -> Array<InetAddress> = { InetAddress.getAllByName(it) },
+    ) {
+        val initialUri = runCatching { URI(initialUrl) }.getOrNull()
+            ?: throw IOException("Invalid initial URL")
+        val currentUri = runCatching { URI(currentUrl) }.getOrNull()
+            ?: throw IOException("Invalid current URL")
+        val targetUri = runCatching { URI(resolvedTarget) }.getOrNull()
+            ?: throw IOException("Invalid redirect target URL")
+
+        val targetScheme = targetUri.scheme?.lowercase()
+        if (targetScheme != "http" && targetScheme != "https") {
+            throw IOException("Blocked redirect to unsupported scheme: ${targetUri.scheme}")
+        }
+        val initialScheme = initialUri.scheme?.lowercase()
+        val currentScheme = currentUri.scheme?.lowercase()
+        if ((initialScheme == "https" || currentScheme == "https") && targetScheme == "http") {
+            throw IOException("Blocked insecure HTTPS-to-HTTP redirect downgrade")
+        }
+
+        val targetHost = targetUri.host?.lowercase()
+            ?: throw IOException("Redirect target is missing a hostname")
+        val initialHost = initialUri.host?.lowercase()
+        if (targetHost == initialHost) {
+            return
+        }
+        if (targetHost == "localhost" || targetHost == "ip6-localhost") {
+            throw IOException("Blocked redirect to loopback host: $targetHost")
+        }
+        val addresses = runCatching { addressResolver(targetHost) }.getOrElse { emptyArray() }
+        for (addr in addresses) {
+            if (isInternalOrReservedAddress(addr)) {
+                throw IOException("Blocked redirect to private/loopback address: ${addr.hostAddress}")
+            }
+        }
+    }
+
+    internal fun isInternalOrReservedAddress(addr: InetAddress): Boolean {
+        return addr.isLoopbackAddress ||
+            addr.isSiteLocalAddress ||
+            addr.isLinkLocalAddress ||
+            addr.isAnyLocalAddress ||
+            addr.isMulticastAddress ||
+            (addr.address.size == 4 &&
+                (addr.address[0].toInt() and 0xFF) == 100 &&
+                (addr.address[1].toInt() and 0xFF) in 64..127)
     }
 
     internal fun buildHealthzUrl(baseUrl: String): String = "${baseUrl.trimEnd('/')}/healthz"

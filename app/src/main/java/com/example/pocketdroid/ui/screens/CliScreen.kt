@@ -1,7 +1,10 @@
 package com.example.pocketdroid.ui.screens
 
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
+import android.os.Build
+import android.os.PersistableBundle
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -53,6 +56,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.pocketdroid.LogStore
 import com.example.pocketdroid.data.CliLine
 import com.example.pocketdroid.data.CliLineKind
 import com.example.pocketdroid.data.CliRepository
@@ -76,8 +80,15 @@ fun CliRoute(
 
     LaunchedEffect(uiState.copyTextEvent) {
         val text = uiState.copyTextEvent ?: return@LaunchedEffect
+        val redacted = LogStore.redactSensitiveText(text)
         val clipboard = context.getSystemService(ClipboardManager::class.java)
-        clipboard.setPrimaryClip(ClipData.newPlainText("PocketDroid CLI output", text))
+        val clip = ClipData.newPlainText("PocketDroid CLI output", redacted)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            clip.description.extras = PersistableBundle().apply {
+                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+            }
+        }
+        clipboard.setPrimaryClip(clip)
         onShowMessage("CLI output copied to clipboard")
         viewModel.onCopyEventConsumed()
     }

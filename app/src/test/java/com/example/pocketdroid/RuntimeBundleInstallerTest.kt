@@ -191,5 +191,50 @@ class RuntimeBundleInstallerTest {
             "https://github.com/rithubaran1995-eng/PocketDroid/releases/download/runtime-alpine-3.23.8-n8n-2.50.16/bundle-manifest.json",
             RuntimeBundleInstaller.DEFAULT_MANIFEST_URL,
         )
+        assertEquals(
+            "673d64472cc95129bacbfc897db1dc564743fe9a689a543d6508b0ee893e172b",
+            RuntimeBundleInstaller.DEFAULT_BUNDLE_SHA256,
+        )
+    }
+
+    @Test
+    fun pinnedSha256EnforcementRejectsTamperedRemoteManifest() {
+        val validManifest = RuntimeBundleInstaller.parseAndValidateManifest(
+            """
+            {
+              "formatVersion": 1,
+              "alpineVersion": "3.23.8",
+              "nodeVersion": "v24.24.0",
+              "n8nVersion": "2.50.16",
+              "arch": "arm64-v8a",
+              "archiveName": "pocketdroid-runtime-alpine-3.23.8-n8n-2.50.16-arm64.tar.gz",
+              "archiveSizeBytes": 304762679,
+              "sha256": "${RuntimeBundleInstaller.DEFAULT_BUNDLE_SHA256}"
+            }
+            """.trimIndent()
+        )
+        val pinnedDefault = RuntimeBundleInstaller.resolvePinnedSha256(
+            normalizedBaseUrl = RuntimeBundleInstaller.DEFAULT_RELEASE_BASE_URL,
+        )
+        assertEquals(RuntimeBundleInstaller.DEFAULT_BUNDLE_SHA256, pinnedDefault)
+        RuntimeBundleInstaller.verifyManifestAgainstPin(validManifest, pinnedDefault)
+
+        // Tampered manifest with a different SHA-256 is rejected before archive download.
+        val tamperedManifest = validManifest.copy(sha256 = "f".repeat(64))
+        val err = runCatching {
+            RuntimeBundleInstaller.verifyManifestAgainstPin(tamperedManifest, pinnedDefault)
+        }.exceptionOrNull()
+        assertTrue(err is com.example.pocketdroid.runtime.BundleFallbackException)
+        assertTrue(err?.message?.contains("does not match pinned digest") == true)
+
+        // Custom URL uses override when provided and returns null when unpinned.
+        assertEquals(
+            "a".repeat(64),
+            RuntimeBundleInstaller.resolvePinnedSha256("https://example.com/custom/", "A".repeat(64)),
+        )
+        assertEquals(
+            null,
+            RuntimeBundleInstaller.resolvePinnedSha256("https://example.com/custom/"),
+        )
     }
 }

@@ -25,35 +25,56 @@ on:
         type: boolean
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-bundle:
     runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: read
+    outputs:
+      release_tag: ${{ steps.export.outputs.release_tag }}
+      node_version: ${{ steps.build.outputs.node_version }}
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - name: Install host compression tools
+      - name: Install host compression and verification tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq pigz jq
+          sudo apt-get install -y -qq pigz jq gnupg
 
-      - name: Download and verify Alpine minirootfs
+      - name: Download and verify Alpine minirootfs (PGP signature + SHA-256)
         env:
           ALPINE_VERSION: ${{ inputs.alpine_version }}
           ALPINE_BRANCH: ${{ inputs.alpine_branch }}
+          EXPECTED_ALPINE_KEY_FP: "0482D84022F52DF1C4E7CD43293ACD0907D9495A"
         run: |
           set -euo pipefail
           MINIROOTFS="alpine-minirootfs-${ALPINE_VERSION}-aarch64.tar.gz"
           BASE_URL="https://dl-cdn.alpinelinux.org/alpine/${ALPINE_BRANCH}/releases/aarch64"
           curl -fsSL -o "${MINIROOTFS}" "${BASE_URL}/${MINIROOTFS}"
+          curl -fsSL -o "${MINIROOTFS}.asc" "${BASE_URL}/${MINIROOTFS}.asc"
           curl -fsSL -o "${MINIROOTFS}.sha256" "${BASE_URL}/${MINIROOTFS}.sha256"
+
+          GNUPGHOME="$(mktemp -d)"
+          trap 'rm -rf "$GNUPGHOME"' EXIT
+          chmod 700 "$GNUPGHOME"
+          export GNUPGHOME
+
+          gpg --batch --import .github/keys/alpine-ncopa.asc
+          ACTUAL_FP="$(gpg --batch --with-colons --fingerprint | awk -F: '/^fpr:/{print $10; exit}')"
+          if [ "${ACTUAL_FP}" != "${EXPECTED_ALPINE_KEY_FP}" ]; then
+            echo "::error::Pinned Alpine PGP key fingerprint mismatch: expected ${EXPECTED_ALPINE_KEY_FP}, got ${ACTUAL_FP}" >&2
+            exit 1
+          fi
+          gpg --batch --verify "${MINIROOTFS}.asc" "${MINIROOTFS}"
           sha256sum -c "${MINIROOTFS}.sha256"
           echo "MINIROOTFS=${MINIROOTFS}" >> "$GITHUB_ENV"
 
       - name: Build Alpine + Node.js + n8n arm64 rootfs container
+        id: build
         env:
           ALPINE_VERSION: ${{ inputs.alpine_version }}
           N8N_VERSION: ${{ inputs.n8n_version }}
@@ -136,12 +157,14 @@ jobs:
           echo "NODE_VERSION=${NODE_VERSION}" >> "$GITHUB_ENV"
           echo "INSTALLED_N8N_VERSION=${INSTALLED_N8N_VERSION}" >> "$GITHUB_ENV"
           echo "INSTALLED_ALPINE_VERSION=${INSTALLED_ALPINE_VERSION}" >> "$GITHUB_ENV"
+          echo "node_version=${NODE_VERSION}" >> "$GITHUB_OUTPUT"
           echo "Verified: Alpine=${INSTALLED_ALPINE_VERSION}, Node=${NODE_VERSION}, n8n=${INSTALLED_N8N_VERSION}"
 
           test "${INSTALLED_N8N_VERSION}" = "${N8N_VERSION}"
           test "${INSTALLED_ALPINE_VERSION}" = "${ALPINE_VERSION}"
 
       - name: Export clean rootfs archive, checksum, and manifest
+        id: export
         env:
           ALPINE_VERSION: ${{ inputs.alpine_version }}
           N8N_VERSION: ${{ inputs.n8n_version }}
@@ -251,23 +274,38 @@ jobs:
               createdAtIso: $createdAtIso
             }' > dist/bundle-manifest.json
 
-          echo "RELEASE_TAG=runtime-alpine-${ALPINE_VERSION}-n8n-${N8N_VERSION}" >> "$GITHUB_ENV"
+          RELEASE_TAG="runtime-alpine-${ALPINE_VERSION}-n8n-${N8N_VERSION}"
+          echo "RELEASE_TAG=${RELEASE_TAG}" >> "$GITHUB_ENV"
+          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
           ls -lh dist/
           cat dist/bundle-manifest.json
 
       - name: Upload workflow artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: pocketdroid-runtime-bundle
           path: dist/*
 
-      - name: Publish prerelease runtime bundle
-        uses: softprops/action-gh-release@v2
+  publish:
+    needs: build-bundle
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download runtime bundle artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          tag_name: ${{ env.RELEASE_TAG }}
+          name: pocketdroid-runtime-bundle
+          path: dist
+
+      - name: Publish prerelease runtime bundle
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        with:
+          tag_name: ${{ needs.build-bundle.outputs.release_tag }}
           name: "Runtime Bundle: Alpine ${{ inputs.alpine_version }} + n8n ${{ inputs.n8n_version }} (arm64)"
           body: |
-            Pre-packaged Alpine Linux ${{ inputs.alpine_version }} + Node.js ${{ env.NODE_VERSION }} + n8n ${{ inputs.n8n_version }} (`arm64-v8a`) runtime rootfs for fast first-time setup in Pocket Droid.
+            Pre-packaged Alpine Linux ${{ inputs.alpine_version }} + Node.js ${{ needs.build-bundle.outputs.node_version }} + n8n ${{ inputs.n8n_version }} (`arm64-v8a`) runtime rootfs for fast first-time setup in Pocket Droid.
             This prerelease contains runtime data only (no APK) and does not contain any database or encryption keys.
           prerelease: true
           make_latest: false

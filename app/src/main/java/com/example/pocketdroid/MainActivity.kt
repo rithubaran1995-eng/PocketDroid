@@ -25,11 +25,13 @@ internal fun resolveIncomingBackupUri(
     dataUri: String?,
     streamUri: String?,
 ): String? {
-    return when (action) {
+    val candidate = when (action) {
         Intent.ACTION_VIEW -> dataUri?.takeIf { it.isNotBlank() }
         Intent.ACTION_SEND -> streamUri?.takeIf { it.isNotBlank() }
         else -> null
-    }
+    } ?: return null
+    val trimmed = candidate.trim()
+    return if (trimmed.startsWith("content://", ignoreCase = true)) trimmed else null
 }
 
 fun extractIncomingBackupUri(intent: Intent?): Uri? {
@@ -39,8 +41,9 @@ fun extractIncomingBackupUri(intent: Intent?): Uri? {
         action = intent.action,
         dataUri = intent.data?.toString(),
         streamUri = streamUri?.toString(),
-    )
-    return resolved?.toUri()
+    ) ?: return null
+    val uri = resolved.toUri()
+    return if (uri.scheme.equals("content", ignoreCase = true)) uri else null
 }
 
 class MainActivity : ComponentActivity() {
