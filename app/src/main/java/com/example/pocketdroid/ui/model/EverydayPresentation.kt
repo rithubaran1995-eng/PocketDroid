@@ -2,6 +2,7 @@ package com.example.pocketdroid.ui.model
 
 import com.example.pocketdroid.CloudflareTunnelModule
 import com.example.pocketdroid.LogStore
+import com.example.pocketdroid.ModuleCategory
 import com.example.pocketdroid.ModuleStatus
 import com.example.pocketdroid.N8nModule
 import com.example.pocketdroid.SearxngModule
@@ -18,6 +19,13 @@ data class FriendlyModulePresentation(
     val statusLabel: String,
     val badgeTone: BadgeTone,
     val detailLabel: String?,
+)
+
+data class ModuleSection(
+    val category: ModuleCategory,
+    val title: String,
+    val subtitle: String?,
+    val modules: List<ModuleInfo>,
 )
 
 data class QuickAccessItem(
@@ -137,6 +145,18 @@ object EverydayPresentation {
             badgeTone = badgeTone,
             detailLabel = detail,
         )
+    }
+
+    fun groupModulesByCategory(modules: List<ModuleInfo>): List<ModuleSection> {
+        val ordered = listOf(
+            Triple(ModuleCategory.APP, "Apps", null),
+            Triple(ModuleCategory.N8N_TOOL, "n8n Tools", "Starts and stops automatically with n8n"),
+            Triple(ModuleCategory.NETWORKING, "Networking", "Public links and private remote access"),
+        )
+        return ordered.mapNotNull { (category, title, subtitle) ->
+            val items = modules.filter { it.category == category }
+            if (items.isEmpty()) null else ModuleSection(category, title, subtitle, items)
+        }
     }
 
     fun quickAccessItems(

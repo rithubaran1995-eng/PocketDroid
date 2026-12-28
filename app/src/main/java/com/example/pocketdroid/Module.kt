@@ -2,6 +2,12 @@ package com.example.pocketdroid
 
 import android.content.Context
 
+enum class ModuleCategory {
+    APP,
+    N8N_TOOL,
+    NETWORKING,
+}
+
 enum class ModuleStatus {
     NOT_INSTALLED,
     INSTALLING,
@@ -24,6 +30,10 @@ interface Module {
     val id: String
     val displayName: String
     val port: Int
+    val category: ModuleCategory
+        get() = ModuleCategory.APP
+    val attachedToModuleId: String?
+        get() = null
     val defaultEnabled: Boolean
         get() = true
     val publicUrl: String?

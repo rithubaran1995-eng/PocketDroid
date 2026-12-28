@@ -202,6 +202,76 @@ class EverydayUiTest {
             sorted.map { it.id },
         )
     }
+
+    @Test
+    fun moduleCategoriesAndAttachmentsMatchExpectedGroups() {
+        val n8n = N8nModule()
+        assertEquals(ModuleCategory.APP, n8n.category)
+        assertEquals(null, n8n.attachedToModuleId)
+
+        val searxng = SearxngModule()
+        assertEquals(ModuleCategory.N8N_TOOL, searxng.category)
+        assertEquals(N8nModule.MODULE_ID, searxng.attachedToModuleId)
+
+        assertEquals(ModuleCategory.NETWORKING, SshTunnelModule().category)
+        assertEquals(ModuleCategory.NETWORKING, CloudflareTunnelModule().category)
+        assertEquals(ModuleCategory.NETWORKING, TailscaleModule().category)
+    }
+
+    @Test
+    fun groupModulesByCategoryOrdersSectionsAndSkipsEmptyGroups() {
+        val modules = listOf(
+            ModuleInfo(
+                id = TailscaleModule.MODULE_ID,
+                displayName = "Tailscale",
+                port = 5678,
+                enabled = false,
+                status = ModuleStatus.STOPPED,
+                category = ModuleCategory.NETWORKING,
+            ),
+            ModuleInfo(
+                id = SearxngModule.MODULE_ID,
+                displayName = "SearXNG Search",
+                port = 8888,
+                enabled = false,
+                status = ModuleStatus.RUNNING,
+                category = ModuleCategory.N8N_TOOL,
+                attachedToModuleId = N8nModule.MODULE_ID,
+            ),
+            ModuleInfo(
+                id = N8nModule.MODULE_ID,
+                displayName = "n8n",
+                port = 5678,
+                enabled = true,
+                status = ModuleStatus.RUNNING,
+                category = ModuleCategory.APP,
+            ),
+            ModuleInfo(
+                id = SshTunnelModule.MODULE_ID,
+                displayName = "SSH Tunnel",
+                port = 5678,
+                enabled = false,
+                status = ModuleStatus.NOT_INSTALLED,
+                category = ModuleCategory.NETWORKING,
+            ),
+        )
+
+        val sections = EverydayPresentation.groupModulesByCategory(modules)
+        assertEquals(
+            listOf(ModuleCategory.APP, ModuleCategory.N8N_TOOL, ModuleCategory.NETWORKING),
+            sections.map { it.category },
+        )
+        assertEquals(listOf("Apps", "n8n Tools", "Networking"), sections.map { it.title })
+        assertEquals(
+            listOf(null, "Starts and stops automatically with n8n", "Public links and private remote access"),
+            sections.map { it.subtitle },
+        )
+        assertEquals(listOf(TailscaleModule.MODULE_ID, SshTunnelModule.MODULE_ID), sections[2].modules.map { it.id })
+
+        // Empty categories are omitted cleanly.
+        val appOnly = EverydayPresentation.groupModulesByCategory(modules.filter { it.category == ModuleCategory.APP })
+        assertEquals(listOf(ModuleCategory.APP), appOnly.map { it.category })
+    }
 }
 
 internal class InMemorySharedPreferences : SharedPreferences {

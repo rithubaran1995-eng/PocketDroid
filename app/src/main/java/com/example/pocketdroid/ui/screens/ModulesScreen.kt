@@ -51,6 +51,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.example.pocketdroid.CloudflareTunnelModule
+import com.example.pocketdroid.ModuleCategory
 import com.example.pocketdroid.ModuleStatus
 import com.example.pocketdroid.N8nModule
 import com.example.pocketdroid.SearxngModule
@@ -228,30 +229,40 @@ fun ModulesContent(
                 }
             }
             else -> {
-                items(items = uiState.modules, key = { it.id }) { module ->
-                    ModuleCard(
-                        module = module,
-                        installProgress = uiState.installProgress[module.id],
-                        routeCheck = uiState.routeChecks[module.id],
-                        isVerifyingRoute = module.id in uiState.verifyingModuleIds,
-                        developerMode = developerMode,
-                        onToggleEnabled = { enabled -> onToggleEnabled(module.id, enabled) },
-                        onInstall = { onInstallModule(module.id) },
-                        onStart = { onStartModule(module.id) },
-                        onRestart = { onRestartModule(module.id) },
-                        onStop = { onStopModule(module.id) },
-                        onOpenN8n = onOpenN8n,
-                        onOpenUrl = onOpenUrl,
-                        onCopyUrl = onCopyUrl,
-                        onShareUrl = onShareUrl,
-                        onVerifyUrl = { url -> onVerifyModuleUrl(module.id, url) },
-                        onConfigure = when (module.id) {
-                            CloudflareTunnelModule.MODULE_ID -> onOpenTunnelConfig
-                            SshTunnelModule.MODULE_ID -> onOpenSshConfig
-                            TailscaleModule.MODULE_ID -> onOpenTailscaleConfig
-                            else -> null
-                        },
-                    )
+                val sections = EverydayPresentation.groupModulesByCategory(uiState.modules)
+                sections.forEachIndexed { index, section ->
+                    item(key = "section_${section.category.name}") {
+                        ModuleSectionHeader(
+                            title = section.title,
+                            subtitle = section.subtitle,
+                            topSpacing = index > 0,
+                        )
+                    }
+                    items(items = section.modules, key = { it.id }) { module ->
+                        ModuleCard(
+                            module = module,
+                            installProgress = uiState.installProgress[module.id],
+                            routeCheck = uiState.routeChecks[module.id],
+                            isVerifyingRoute = module.id in uiState.verifyingModuleIds,
+                            developerMode = developerMode,
+                            onToggleEnabled = { enabled -> onToggleEnabled(module.id, enabled) },
+                            onInstall = { onInstallModule(module.id) },
+                            onStart = { onStartModule(module.id) },
+                            onRestart = { onRestartModule(module.id) },
+                            onStop = { onStopModule(module.id) },
+                            onOpenN8n = onOpenN8n,
+                            onOpenUrl = onOpenUrl,
+                            onCopyUrl = onCopyUrl,
+                            onShareUrl = onShareUrl,
+                            onVerifyUrl = { url -> onVerifyModuleUrl(module.id, url) },
+                            onConfigure = when (module.id) {
+                                CloudflareTunnelModule.MODULE_ID -> onOpenTunnelConfig
+                                SshTunnelModule.MODULE_ID -> onOpenSshConfig
+                                TailscaleModule.MODULE_ID -> onOpenTailscaleConfig
+                                else -> null
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -466,6 +477,33 @@ fun ModulesContent(
 }
 
 @Composable
+private fun ModuleSectionHeader(
+    title: String,
+    subtitle: String?,
+    topSpacing: Boolean,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = if (topSpacing) 8.dp else 0.dp, bottom = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        if (!subtitle.isNullOrBlank()) {
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
 private fun ModuleCard(
     module: ModuleInfo,
     installProgress: ModuleInstallProgress?,
@@ -500,6 +538,14 @@ private fun ModuleCard(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+
+        if (module.category == ModuleCategory.N8N_TOOL && module.attachedToModuleId == N8nModule.MODULE_ID) {
+            Text(
+                text = "Linked to n8n — starts with n8n",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
 
         val resourceEstimate = listOf(module.typicalMemoryLabel, module.typicalCpuLabel)
             .filter { it.isNotBlank() }
@@ -757,6 +803,20 @@ private fun ModulesPreview() {
                         isInstalled = true,
                         typicalMemoryLabel = "~450–650 MB RAM",
                         typicalCpuLabel = "Medium CPU",
+                        category = ModuleCategory.APP,
+                    ),
+                    ModuleInfo(
+                        id = SearxngModule.MODULE_ID,
+                        displayName = "SearXNG Search",
+                        port = SearxngModule.DEFAULT_PORT,
+                        enabled = false,
+                        status = ModuleStatus.RUNNING,
+                        isInstalled = true,
+                        publicUrl = SearxngModule.LOCAL_URL,
+                        typicalMemoryLabel = "~120–200 MB RAM",
+                        typicalCpuLabel = "Low CPU",
+                        category = ModuleCategory.N8N_TOOL,
+                        attachedToModuleId = N8nModule.MODULE_ID,
                     ),
                     ModuleInfo(
                         id = SshTunnelModule.MODULE_ID,
@@ -768,6 +828,7 @@ private fun ModulesPreview() {
                         waitingReason = "Waiting for n8n…",
                         typicalMemoryLabel = "~45 MB RAM",
                         typicalCpuLabel = "Low CPU",
+                        category = ModuleCategory.NETWORKING,
                     ),
                     ModuleInfo(
                         id = CloudflareTunnelModule.MODULE_ID,
@@ -778,6 +839,7 @@ private fun ModulesPreview() {
                         isInstalled = false,
                         typicalMemoryLabel = "~45–75 MB RAM",
                         typicalCpuLabel = "Low CPU",
+                        category = ModuleCategory.NETWORKING,
                     ),
                     ModuleInfo(
                         id = TailscaleModule.MODULE_ID,
@@ -789,6 +851,7 @@ private fun ModulesPreview() {
                         publicUrl = "http://100.64.12.34:5678",
                         typicalMemoryLabel = "~50–80 MB RAM",
                         typicalCpuLabel = "Low CPU",
+                        category = ModuleCategory.NETWORKING,
                     ),
                 ),
                 routeChecks = mapOf(

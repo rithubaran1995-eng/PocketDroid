@@ -14,9 +14,12 @@ class SupervisorDependencyTest {
         override val displayName: String,
         override val port: Int = 5678,
         override val dependsOn: List<String> = emptyList(),
+        override val category: ModuleCategory = ModuleCategory.APP,
+        override val attachedToModuleId: String? = null,
+        var installed: Boolean = true,
         var healthy: Boolean = false,
     ) : Module {
-        override fun isInstalled(): Boolean = true
+        override fun isInstalled(): Boolean = installed
         override fun isHealthy(): Boolean = healthy
     }
 
@@ -70,5 +73,53 @@ class SupervisorDependencyTest {
         // Module already waiting inside backoff delay -> do not double-count failure.
         assertFalse(SupervisorService.shouldTreatStoppedAsCrash(wasStarted = true, waitingForRestart = true))
         assertFalse(SupervisorService.shouldTreatStoppedAsCrash(wasStarted = false, waitingForRestart = true))
+    }
+
+    @Test
+    fun resolveCompanionModuleIdsReturnsInstalledAttachedToolsEvenWhenDisabled() {
+        val n8n = FakeModule(
+            id = "n8n",
+            displayName = "n8n",
+            category = ModuleCategory.APP,
+            attachedToModuleId = "n8n", // self-reference must be ignored
+        )
+        val searxng = FakeModule(
+            id = "searxng",
+            displayName = "SearXNG Search",
+            category = ModuleCategory.N8N_TOOL,
+            attachedToModuleId = "n8n",
+            installed = true,
+        )
+        val uninstalledTool = FakeModule(
+            id = "future_tool",
+            displayName = "Future Tool",
+            category = ModuleCategory.N8N_TOOL,
+            attachedToModuleId = "n8n",
+            installed = false,
+        )
+        val tunnel = FakeModule(
+            id = "ssh_tunnel",
+            displayName = "SSH Tunnel",
+            category = ModuleCategory.NETWORKING,
+            attachedToModuleId = null,
+            installed = true,
+        )
+        val all = listOf(n8n, searxng, uninstalledTool, tunnel)
+
+        val companions = SupervisorService.resolveCompanionModuleIds(
+            parentId = "n8n",
+            modules = all,
+            installedCheck = Module::isInstalled,
+            enabledCheck = { false },
+        )
+        assertEquals(listOf("searxng"), companions)
+
+        val toolCompanions = SupervisorService.resolveCompanionModuleIds(
+            parentId = "searxng",
+            modules = all,
+            installedCheck = Module::isInstalled,
+            enabledCheck = { true },
+        )
+        assertTrue(toolCompanions.isEmpty())
     }
 }

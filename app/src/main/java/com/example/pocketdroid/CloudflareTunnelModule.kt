@@ -13,6 +13,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class CloudflareTunnelModule : Module {
     override val id: String = MODULE_ID
     override val displayName: String = "Cloudflare Tunnel"
+    override val category: ModuleCategory = ModuleCategory.NETWORKING
     override val defaultEnabled: Boolean = false
     override val startupGraceMs: Long = STARTUP_GRACE_MS
     override val typicalMemoryLabel: String = "~45–75 MB RAM"

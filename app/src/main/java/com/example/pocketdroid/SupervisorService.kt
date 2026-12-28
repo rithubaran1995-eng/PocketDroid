@@ -251,6 +251,9 @@ class SupervisorService : Service() {
                     manuallyStoppedIds.remove(moduleId)
                     manuallyStartedIds.add(moduleId)
                     manualRestartOrStart(module, forceStopFirst = false)
+                    if (!module.isFailureFatal()) {
+                        startCompanionModules(moduleId)
+                    }
                 }
             }
             ACTION_RESTART_MODULE -> {
@@ -260,6 +263,9 @@ class SupervisorService : Service() {
                     manuallyStoppedIds.remove(moduleId)
                     manuallyStartedIds.add(moduleId)
                     manualRestartOrStart(module, forceStopFirst = true)
+                    if (!module.isFailureFatal()) {
+                        startCompanionModules(moduleId)
+                    }
                 }
             }
             ACTION_STOP_MODULE -> {
@@ -269,6 +275,7 @@ class SupervisorService : Service() {
                     manuallyStartedIds.remove(moduleId)
                     manuallyStoppedIds.add(moduleId)
                     stopSingleModule(module)
+                    stopCompanionModules(moduleId)
                 }
             }
             else -> logDebug("SupervisorService already running")
@@ -290,12 +297,63 @@ class SupervisorService : Service() {
         return !preferences.onlyWhileCharging || BootReceiver.isDeviceCharging(this)
     }
 
+    private fun startCompanionModules(parentId: String) {
+        val companionIds = resolveCompanionModuleIds(
+            parentId = parentId,
+            modules = ModuleRegistry.modules,
+            installedCheck = Module::isInstalled,
+            enabledCheck = { ModuleRegistry.isEnabled(it.id) },
+        )
+        for (companionId in companionIds) {
+            val companion = ModuleRegistry.findById(companionId) ?: continue
+            manuallyStoppedIds.remove(companionId)
+            manuallyStartedIds.add(companionId)
+            if (!companion.isRunning()) {
+                logInfo("Starting companion module $companionId (attached to $parentId)")
+                manualRestartOrStart(companion, forceStopFirst = false)
+            }
+        }
+    }
+
+    private fun stopCompanionModules(parentId: String) {
+        val companions = ModuleRegistry.modules.filter {
+            it.id != parentId && it.attachedToModuleId == parentId
+        }
+        for (companion in companions) {
+            manuallyStartedIds.remove(companion.id)
+            manuallyStoppedIds.add(companion.id)
+            if (companion.isRunning() || companion.id in startedModuleIds) {
+                logInfo("Stopping companion module ${companion.id} (attached to $parentId)")
+                stopSingleModule(companion)
+            }
+        }
+    }
+
     private fun startEnabledModules() {
         for (module in ModuleRegistry.getEnabledModules()) {
             if (module.id in manuallyStoppedIds) continue
             val state = watchStates[module.id]
             if (state?.crashLoopFailed == true) continue
             startSingleModule(module)
+            if (!module.isFailureFatal()) {
+                val companionIds = resolveCompanionModuleIds(
+                    parentId = module.id,
+                    modules = ModuleRegistry.modules,
+                    installedCheck = Module::isInstalled,
+                    enabledCheck = { ModuleRegistry.isEnabled(it.id) },
+                )
+                for (companionId in companionIds) {
+                    if (companionId in manuallyStoppedIds) continue
+                    val companionState = watchStates[companionId]
+                    if (companionState?.crashLoopFailed == true) continue
+                    val companion = ModuleRegistry.findById(companionId) ?: continue
+                    manuallyStartedIds.add(companionId)
+                    if (!companion.isRunning()) {
+                        logInfo("Starting companion module $companionId (attached to ${module.id})")
+                        startSingleModule(companion)
+                    }
+                }
+            }
         }
     }
 
@@ -717,6 +775,19 @@ class SupervisorService : Service() {
             val dep = findModule(depId) ?: return@mapNotNull null
             if (dep.isHealthy()) null else dep
         }
+
+        internal fun resolveCompanionModuleIds(
+            parentId: String,
+            modules: List<Module>,
+            installedCheck: (Module) -> Boolean,
+            enabledCheck: (Module) -> Boolean,
+        ): List<String> = modules
+            .filter { module ->
+                module.id != parentId &&
+                    module.attachedToModuleId == parentId &&
+                    installedCheck(module)
+            }
+            .map { it.id }
 
         internal fun waitingDetailFor(missing: List<Module>): String? =
             if (missing.isEmpty()) null else "Waiting for ${missing.joinToString(", ") { it.displayName }}…"

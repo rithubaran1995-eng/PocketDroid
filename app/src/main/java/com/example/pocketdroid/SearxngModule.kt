@@ -20,6 +20,8 @@ class SearxngModule : Module {
     override val id: String = MODULE_ID
     override val displayName: String = "SearXNG Search"
     override val port: Int = DEFAULT_PORT
+    override val category: ModuleCategory = ModuleCategory.N8N_TOOL
+    override val attachedToModuleId: String = N8nModule.MODULE_ID
     override val defaultEnabled: Boolean = false
     override val startupGraceMs: Long = STARTUP_GRACE_MS
     override val typicalMemoryLabel: String = "~120–200 MB RAM"

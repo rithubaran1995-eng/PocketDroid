@@ -22,6 +22,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class TailscaleModule : Module {
     override val id: String = MODULE_ID
     override val displayName: String = "Tailscale"
+    override val category: ModuleCategory = ModuleCategory.NETWORKING
     override val defaultEnabled: Boolean = false
     override val startupGraceMs: Long = STARTUP_GRACE_MS
     override val typicalMemoryLabel: String = "~50–80 MB RAM"

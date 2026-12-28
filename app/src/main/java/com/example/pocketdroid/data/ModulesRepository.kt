@@ -4,6 +4,7 @@ import android.net.TrafficStats
 import android.os.Process
 import com.example.pocketdroid.AppPreferences
 import com.example.pocketdroid.LogStore
+import com.example.pocketdroid.ModuleCategory
 import com.example.pocketdroid.ModuleRegistry
 import com.example.pocketdroid.ModuleStatus
 import com.example.pocketdroid.N8nModule
@@ -40,6 +41,8 @@ data class ModuleInfo(
     val waitingReason: String? = null,
     val typicalMemoryLabel: String = "",
     val typicalCpuLabel: String = "",
+    val category: ModuleCategory = ModuleCategory.APP,
+    val attachedToModuleId: String? = null,
 )
 
 data class ModuleInstallProgress(
@@ -109,6 +112,8 @@ class ModulesRepository(
                 waitingReason = waiting,
                 typicalMemoryLabel = module.typicalMemoryLabel,
                 typicalCpuLabel = module.typicalCpuLabel,
+                category = module.category,
+                attachedToModuleId = module.attachedToModuleId,
             )
         }
         val sorted = sortModules(snapshot)
