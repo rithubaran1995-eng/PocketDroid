@@ -301,4 +301,28 @@ class N8nModuleTest {
         assertFalse(N8nModule.isFatalStartError("Temporary IO failure"))
         assertFalse(N8nModule.isFatalStartError("Connection reset"))
     }
+
+    @Test
+    fun buildStartEnvironmentSetsTimezoneAndFallsBackToUtc() {
+        val kolkata = N8nModule.buildStartEnvironment(
+            port = 5678,
+            timeZoneId = "Asia/Kolkata",
+        )
+        assertEquals("Asia/Kolkata", kolkata["GENERIC_TIMEZONE"])
+        assertEquals("Asia/Kolkata", kolkata["TZ"])
+
+        val blank = N8nModule.buildStartEnvironment(
+            port = 5678,
+            timeZoneId = "",
+        )
+        assertEquals("UTC", blank["GENERIC_TIMEZONE"])
+        assertEquals("UTC", blank["TZ"])
+
+        val whitespace = N8nModule.buildStartEnvironment(
+            port = 5678,
+            timeZoneId = "   ",
+        )
+        assertEquals("UTC", whitespace["GENERIC_TIMEZONE"])
+        assertEquals("UTC", whitespace["TZ"])
+    }
 }

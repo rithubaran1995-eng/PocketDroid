@@ -18,8 +18,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
@@ -36,14 +38,17 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
@@ -57,6 +62,7 @@ import com.example.pocketdroid.N8nModule
 import com.example.pocketdroid.SearxngModule
 import com.example.pocketdroid.SshTunnelModule
 import com.example.pocketdroid.TailscaleModule
+import com.example.pocketdroid.data.LocalNetworkAddressMonitor
 import com.example.pocketdroid.data.ModuleInfo
 import com.example.pocketdroid.data.ModuleInstallProgress
 import com.example.pocketdroid.network.RouteCheckKind
@@ -136,6 +142,7 @@ fun ModulesRoute(
         onOpenUrl = viewModel::onOpenUrl,
         onCopyUrl = viewModel::onCopyUrl,
         onShareUrl = viewModel::onShareUrl,
+        onUseForWebhooks = viewModel::onUseForWebhooks,
         onOpenTunnelConfig = viewModel::onOpenTunnelConfig,
         onTunnelPortDraftChanged = viewModel::onTunnelPortDraftChanged,
         onTunnelTokenDraftChanged = viewModel::onTunnelTokenDraftChanged,
@@ -175,6 +182,7 @@ fun ModulesContent(
     onOpenUrl: (String) -> Unit = {},
     onCopyUrl: (String) -> Unit = {},
     onShareUrl: (String) -> Unit = {},
+    onUseForWebhooks: (String) -> Unit = {},
     onVerifyModuleUrl: (String, String) -> Unit = { _, _ -> },
     onOpenTunnelConfig: () -> Unit = {},
     onTunnelPortDraftChanged: (String) -> Unit = {},
@@ -244,6 +252,7 @@ fun ModulesContent(
                             installProgress = uiState.installProgress[module.id],
                             routeCheck = uiState.routeChecks[module.id],
                             isVerifyingRoute = module.id in uiState.verifyingModuleIds,
+                            webhookBaseUrl = uiState.webhookBaseUrl,
                             developerMode = developerMode,
                             onToggleEnabled = { enabled -> onToggleEnabled(module.id, enabled) },
                             onInstall = { onInstallModule(module.id) },
@@ -254,6 +263,7 @@ fun ModulesContent(
                             onOpenUrl = onOpenUrl,
                             onCopyUrl = onCopyUrl,
                             onShareUrl = onShareUrl,
+                            onUseForWebhooks = onUseForWebhooks,
                             onVerifyUrl = { url -> onVerifyModuleUrl(module.id, url) },
                             onConfigure = when (module.id) {
                                 CloudflareTunnelModule.MODULE_ID -> onOpenTunnelConfig
@@ -509,6 +519,7 @@ private fun ModuleCard(
     installProgress: ModuleInstallProgress?,
     routeCheck: RouteCheckResult?,
     isVerifyingRoute: Boolean,
+    webhookBaseUrl: String,
     developerMode: Boolean,
     onToggleEnabled: (Boolean) -> Unit,
     onInstall: () -> Unit,
@@ -519,6 +530,7 @@ private fun ModuleCard(
     onOpenUrl: (String) -> Unit,
     onCopyUrl: (String) -> Unit,
     onShareUrl: (String) -> Unit,
+    onUseForWebhooks: (String) -> Unit,
     onVerifyUrl: (String) -> Unit,
     onConfigure: (() -> Unit)?,
 ) {
@@ -551,18 +563,20 @@ private fun ModuleCard(
             .filter { it.isNotBlank() }
             .joinToString(" • ")
         if (resourceEstimate.isNotEmpty()) {
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                shape = RoundedCornerShape(8.dp),
-            ) {
-                Text(
-                    text = resourceEstimate,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                )
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = RoundedCornerShape(8.dp),
+                ) {
+                    Text(
+                        text = resourceEstimate,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                }
             }
         }
 
@@ -628,6 +642,23 @@ private fun ModuleCard(
                         icon = Icons.Outlined.VerifiedUser,
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    val supportsWebhookSync = (module.id == SshTunnelModule.MODULE_ID ||
+                        module.id == CloudflareTunnelModule.MODULE_ID) &&
+                        module.publicUrl.startsWith("https://", ignoreCase = true) &&
+                        LocalNetworkAddressMonitor.isValidWebhookAddress(module.publicUrl)
+                    if (supportsWebhookSync) {
+                        val isActiveForWebhooks = ModulesViewModel.isWebhookUrlActive(
+                            candidateUrl = module.publicUrl,
+                            savedWebhookUrl = webhookBaseUrl,
+                        )
+                        OutlinedActionButton(
+                            text = if (isActiveForWebhooks) "Active for webhooks" else "Use for n8n Webhooks",
+                            onClick = { onUseForWebhooks(module.publicUrl) },
+                            enabled = !isActiveForWebhooks,
+                            icon = if (isActiveForWebhooks) Icons.Outlined.Check else Icons.Outlined.Link,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                     if (isVerifyingRoute) {
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     }
@@ -823,9 +854,9 @@ private fun ModulesPreview() {
                         displayName = "SSH Tunnel",
                         port = 5678,
                         enabled = true,
-                        status = ModuleStatus.STOPPED,
+                        status = ModuleStatus.RUNNING,
                         isInstalled = true,
-                        waitingReason = "Waiting for n8n…",
+                        publicUrl = "https://demo-123.run.pinggy-free.link",
                         typicalMemoryLabel = "~45 MB RAM",
                         typicalCpuLabel = "Low CPU",
                         category = ModuleCategory.NETWORKING,
@@ -835,8 +866,9 @@ private fun ModulesPreview() {
                         displayName = "Cloudflare Tunnel",
                         port = 5678,
                         enabled = false,
-                        status = ModuleStatus.NOT_INSTALLED,
-                        isInstalled = false,
+                        status = ModuleStatus.RUNNING,
+                        isInstalled = true,
+                        publicUrl = "https://active.trycloudflare.com",
                         typicalMemoryLabel = "~45–75 MB RAM",
                         typicalCpuLabel = "Low CPU",
                         category = ModuleCategory.NETWORKING,
@@ -854,6 +886,7 @@ private fun ModulesPreview() {
                         category = ModuleCategory.NETWORKING,
                     ),
                 ),
+                webhookBaseUrl = "https://active.trycloudflare.com/",
                 routeChecks = mapOf(
                     TailscaleModule.MODULE_ID to RouteCheckResult(
                         kind = RouteCheckKind.OK,

@@ -272,6 +272,34 @@ class EverydayUiTest {
         val appOnly = EverydayPresentation.groupModulesByCategory(modules.filter { it.category == ModuleCategory.APP })
         assertEquals(listOf(ModuleCategory.APP), appOnly.map { it.category })
     }
+
+    @Test
+    fun isWebhookUrlActiveMatchesWithNormalizedTrailingSlash() {
+        assertTrue(
+            com.example.pocketdroid.ui.viewmodel.ModulesViewModel.isWebhookUrlActive(
+                candidateUrl = "https://demo.trycloudflare.com",
+                savedWebhookUrl = "https://demo.trycloudflare.com/",
+            ),
+        )
+        assertTrue(
+            com.example.pocketdroid.ui.viewmodel.ModulesViewModel.isWebhookUrlActive(
+                candidateUrl = " https://demo.trycloudflare.com/ ",
+                savedWebhookUrl = "https://demo.trycloudflare.com",
+            ),
+        )
+        assertFalse(
+            com.example.pocketdroid.ui.viewmodel.ModulesViewModel.isWebhookUrlActive(
+                candidateUrl = "https://other.trycloudflare.com",
+                savedWebhookUrl = "https://demo.trycloudflare.com",
+            ),
+        )
+        assertFalse(
+            com.example.pocketdroid.ui.viewmodel.ModulesViewModel.isWebhookUrlActive(
+                candidateUrl = "",
+                savedWebhookUrl = "",
+            ),
+        )
+    }
 }
 
 internal class InMemorySharedPreferences : SharedPreferences {

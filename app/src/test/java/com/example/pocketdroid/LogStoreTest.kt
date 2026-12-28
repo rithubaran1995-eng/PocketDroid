@@ -1,5 +1,7 @@
 package com.example.pocketdroid
 
+import com.example.pocketdroid.ui.viewmodel.LogFilter
+import com.example.pocketdroid.ui.viewmodel.LogsViewModel
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -84,5 +86,17 @@ class LogStoreTest {
         val entries = LogStore.entries.value
         assertEquals(2, entries.size)
         assertTrue(entries[1].id > entries[0].id)
+    }
+
+    @Test
+    fun logFilterMatchesSearxngAndOtherModuleTags() {
+        assertTrue(LogsViewModel.matchesFilter("searxng", LogFilter.ALL))
+        assertTrue(LogsViewModel.matchesFilter("searxng", LogFilter.SEARXNG))
+        assertTrue(LogsViewModel.matchesFilter("SearXNG", LogFilter.SEARXNG))
+        assertFalse(LogsViewModel.matchesFilter("n8n", LogFilter.SEARXNG))
+        assertFalse(LogsViewModel.matchesFilter("SupervisorService", LogFilter.SEARXNG))
+        assertTrue(LogsViewModel.matchesFilter("n8n", LogFilter.N8N))
+        assertTrue(LogsViewModel.matchesFilter("AlpineInstaller", LogFilter.ALPINE))
+        assertTrue(LogsViewModel.matchesFilter("SupervisorService", LogFilter.SUPERVISOR))
     }
 }

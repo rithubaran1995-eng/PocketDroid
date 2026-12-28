@@ -552,7 +552,9 @@ class N8nModule : Module {
             maxOldSpaceMb: Int = 1024,
             allowLanAccess: Boolean = true,
             webhookBaseUrl: String = "",
+            timeZoneId: String = java.util.TimeZone.getDefault().id,
         ): Map<String, String> = buildMap {
+            val effectiveTimeZone = timeZoneId.trim().ifEmpty { "UTC" }
             val trimmedWebhookUrl = webhookBaseUrl.trim()
             val hasValidWebhookUrl = trimmedWebhookUrl.isNotEmpty() &&
                 com.example.pocketdroid.data.LocalNetworkAddressMonitor.isValidWebhookAddress(trimmedWebhookUrl)
@@ -564,6 +566,8 @@ class N8nModule : Module {
             put("N8N_LISTEN_ADDRESS", if (allowLanAccess) "0.0.0.0" else "127.0.0.1")
             put("N8N_USER_FOLDER", "/root/.n8n")
             put("N8N_RESTRICT_FILE_ACCESS_TO", "/root/.n8n-files")
+            put("GENERIC_TIMEZONE", effectiveTimeZone)
+            put("TZ", effectiveTimeZone)
             put("N8N_SECURE_COOKIE", if (useSecureCookie) "true" else "false")
             put("NODE_OPTIONS", buildNodeOptions(maxOldSpaceMb))
             put("NODE_COMPILE_CACHE", NODE_COMPILE_CACHE_DIR)

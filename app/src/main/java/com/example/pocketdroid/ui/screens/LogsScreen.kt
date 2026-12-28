@@ -122,7 +122,7 @@ fun LogsContent(
             EmptyStateCard(
                 icon = Icons.Outlined.Terminal,
                 title = "No log entries yet",
-                message = "Logs from Alpine setup, SupervisorService, and n8n will stream here live.",
+                message = "Logs from Alpine setup, SupervisorService, n8n, and SearXNG will stream here live.",
             )
         } else {
             OutlinedCard(
@@ -173,6 +173,7 @@ private fun LogFilter.displayLabel(): String = when (this) {
     LogFilter.SUPERVISOR -> "Supervisor"
     LogFilter.ALPINE -> "Alpine"
     LogFilter.N8N -> "n8n"
+    LogFilter.SEARXNG -> "SearXNG"
 }
 
 @Preview(showBackground = true)

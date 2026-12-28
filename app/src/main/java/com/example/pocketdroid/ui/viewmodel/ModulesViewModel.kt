@@ -4,11 +4,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.pocketdroid.CloudflareTunnelModule
 import com.example.pocketdroid.ModuleStatus
+import com.example.pocketdroid.N8nModule
 import com.example.pocketdroid.SshTunnelModule
 import com.example.pocketdroid.TailscaleModule
+import com.example.pocketdroid.data.LocalNetworkAddressMonitor
 import com.example.pocketdroid.data.ModuleInfo
 import com.example.pocketdroid.data.ModuleInstallProgress
 import com.example.pocketdroid.data.ModulesRepository
+import com.example.pocketdroid.data.SettingsRepository
 import com.example.pocketdroid.data.SupervisorRepository
 import com.example.pocketdroid.network.RouteCheckResult
 import kotlinx.coroutines.delay
@@ -45,11 +48,13 @@ data class ModulesUiState(
     val tailscaleError: String? = null,
     val routeChecks: Map<String, RouteCheckResult> = emptyMap(),
     val verifyingModuleIds: Set<String> = emptySet(),
+    val webhookBaseUrl: String = "",
 )
 
 class ModulesViewModel(
     private val modulesRepository: ModulesRepository,
     private val supervisorRepository: SupervisorRepository,
+    private val settingsRepository: SettingsRepository? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ModulesUiState())
@@ -64,6 +69,13 @@ class ModulesViewModel(
         viewModelScope.launch {
             modulesRepository.installProgress.collect { progressMap ->
                 _uiState.update { it.copy(installProgress = progressMap) }
+            }
+        }
+        settingsRepository?.let { repo ->
+            viewModelScope.launch {
+                repo.settings.collect { appSettings ->
+                    _uiState.update { it.copy(webhookBaseUrl = appSettings.webhookBaseUrl) }
+                }
             }
         }
         viewModelScope.launch {
@@ -151,6 +163,40 @@ class ModulesViewModel(
 
     fun onShareEventConsumed() {
         _uiState.update { it.copy(shareUrlEvent = null) }
+    }
+
+    fun onUseForWebhooks(url: String) {
+        val trimmed = url.trim()
+        if (!trimmed.startsWith("https://", ignoreCase = true) ||
+            !LocalNetworkAddressMonitor.isValidWebhookAddress(trimmed)
+        ) {
+            _uiState.update { it.copy(errorMessage = "Only valid HTTPS URLs can be used for n8n webhooks.") }
+            return
+        }
+        val repo = settingsRepository ?: return
+        val n8nActive = _uiState.value.modules.any {
+            it.id == N8nModule.MODULE_ID &&
+                (it.status == ModuleStatus.RUNNING || it.status == ModuleStatus.STARTING)
+        }
+        viewModelScope.launch {
+            repo.setWebhookBaseUrl(trimmed)
+            if (n8nActive) {
+                supervisorRepository.restartModule(N8nModule.MODULE_ID)
+                _uiState.update {
+                    it.copy(
+                        webhookBaseUrl = trimmed,
+                        userMessage = "Webhook URL saved. Restarting n8n…",
+                    )
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        webhookBaseUrl = trimmed,
+                        userMessage = "Webhook URL saved. Applies next time n8n starts.",
+                    )
+                }
+            }
+        }
     }
 
     fun onOpenTunnelConfig() {
@@ -437,5 +483,13 @@ class ModulesViewModel(
 
     companion object {
         private val POLL_INTERVAL = 3.seconds
+
+        internal fun isWebhookUrlActive(candidateUrl: String, savedWebhookUrl: String): Boolean {
+            val normalizedCandidate = candidateUrl.trim().trimEnd('/')
+            val normalizedSaved = savedWebhookUrl.trim().trimEnd('/')
+            return normalizedCandidate.isNotEmpty() &&
+                normalizedSaved.isNotEmpty() &&
+                normalizedCandidate.equals(normalizedSaved, ignoreCase = false)
+        }
     }
 }

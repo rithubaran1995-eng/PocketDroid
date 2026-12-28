@@ -21,6 +21,7 @@ class PocketDroidViewModelFactory(
             modelClass.isAssignableFrom(ModulesViewModel::class.java) -> ModulesViewModel(
                 modulesRepository = container.modulesRepository,
                 supervisorRepository = container.supervisorRepository,
+                settingsRepository = container.settingsRepository,
             ) as T
             modelClass.isAssignableFrom(LogsViewModel::class.java) -> LogsViewModel(
                 logsRepository = container.logsRepository,

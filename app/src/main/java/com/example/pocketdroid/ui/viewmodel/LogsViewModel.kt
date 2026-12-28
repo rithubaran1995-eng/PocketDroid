@@ -25,6 +25,7 @@ enum class LogFilter {
     SUPERVISOR,
     ALPINE,
     N8N,
+    SEARXNG,
 }
 
 data class LogLineUi(
@@ -56,12 +57,7 @@ class LogsViewModel(
                 filterFlow,
             ) { entries, activeFilter ->
                 val filtered = entries.filter { entry ->
-                    when (activeFilter) {
-                        LogFilter.ALL -> true
-                        LogFilter.SUPERVISOR -> entry.tag.equals("SupervisorService", ignoreCase = true)
-                        LogFilter.ALPINE -> entry.tag.startsWith("Alpine", ignoreCase = true)
-                        LogFilter.N8N -> entry.tag.equals("n8n", ignoreCase = true)
-                    }
+                    matchesFilter(entry.tag, activeFilter)
                 }
                 val slice = if (filtered.size > MAX_VISIBLE_LINES) {
                     filtered.takeLast(MAX_VISIBLE_LINES)
@@ -114,5 +110,13 @@ class LogsViewModel(
     companion object {
         private const val MAX_VISIBLE_LINES = 250
         private const val LOG_UI_SAMPLE_MS = 200L
+
+        internal fun matchesFilter(tag: String, filter: LogFilter): Boolean = when (filter) {
+            LogFilter.ALL -> true
+            LogFilter.SUPERVISOR -> tag.equals("SupervisorService", ignoreCase = true)
+            LogFilter.ALPINE -> tag.startsWith("Alpine", ignoreCase = true)
+            LogFilter.N8N -> tag.equals("n8n", ignoreCase = true)
+            LogFilter.SEARXNG -> tag.equals("searxng", ignoreCase = true)
+        }
     }
 }
