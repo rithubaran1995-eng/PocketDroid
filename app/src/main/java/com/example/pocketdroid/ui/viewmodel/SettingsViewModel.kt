@@ -30,6 +30,7 @@ data class SettingsUiState(
     val startOnBoot: Boolean = false,
     val onlyWhileCharging: Boolean = false,
     val nodeMaxOldSpaceMb: Int = 1024,
+    val n8nConcurrencyLimit: Int = N8nModule.DEFAULT_CONCURRENCY_LIMIT,
     val allowLanAccess: Boolean = true,
     val webhookBaseUrl: String = "",
     val webhookBaseUrlDraft: String = "",
@@ -106,6 +107,7 @@ class SettingsViewModel(
                         startOnBoot = settings.startOnBoot,
                         onlyWhileCharging = settings.onlyWhileCharging,
                         nodeMaxOldSpaceMb = settings.nodeMaxOldSpaceMb,
+                        n8nConcurrencyLimit = settings.n8nConcurrencyLimit,
                         allowLanAccess = settings.allowLanAccess,
                         webhookBaseUrl = settings.webhookBaseUrl,
                         webhookBaseUrlDraft = if (shouldSyncDraft) settings.webhookBaseUrl else current.webhookBaseUrlDraft,
@@ -425,14 +427,34 @@ class SettingsViewModel(
         _uiState.update {
             it.copy(
                 restartN8nNeeded = false,
-                userMessage = "Restarting n8n to apply network settings",
+                userMessage = "Restarting n8n to apply settings",
             )
         }
     }
 
     fun onNodeHeapChanged(heapMb: Int) {
         viewModelScope.launch {
+            val changed = heapMb != _uiState.value.nodeMaxOldSpaceMb
             settingsRepository.setNodeMaxOldSpaceMb(heapMb)
+            val n8nActive = changed && isN8nActive()
+            _uiState.update {
+                it.copy(restartN8nNeeded = it.restartN8nNeeded || n8nActive)
+            }
+        }
+    }
+
+    fun onN8nConcurrencyChanged(limit: Int) {
+        viewModelScope.launch {
+            val clamped = limit.coerceIn(
+                N8nModule.MIN_CONCURRENCY_LIMIT,
+                N8nModule.MAX_CONCURRENCY_LIMIT,
+            )
+            val changed = clamped != _uiState.value.n8nConcurrencyLimit
+            settingsRepository.setN8nConcurrencyLimit(clamped)
+            val n8nActive = changed && isN8nActive()
+            _uiState.update {
+                it.copy(restartN8nNeeded = it.restartN8nNeeded || n8nActive)
+            }
         }
     }
 
@@ -606,5 +628,6 @@ class SettingsViewModel(
         const val PPK_ADB_COMMAND =
             "adb shell device_config put activity_manager max_phantom_processes 2147483647"
         val NODE_HEAP_OPTIONS_MB = listOf(512, 768, 1024, 1536, 2048)
+        val CONCURRENCY_OPTIONS = listOf(2, 4, 6, 8)
     }
 }

@@ -40,6 +40,16 @@ class AppPreferences internal constructor(
         get() = prefs.getInt(KEY_NODE_MAX_OLD_SPACE_MB, DEFAULT_NODE_MAX_OLD_SPACE_MB)
         set(value) = prefs.edit { putInt(KEY_NODE_MAX_OLD_SPACE_MB, value) }
 
+    var n8nConcurrencyLimit: Int
+        get() = prefs.getInt(KEY_N8N_CONCURRENCY_LIMIT, N8nModule.DEFAULT_CONCURRENCY_LIMIT)
+            .coerceIn(N8nModule.MIN_CONCURRENCY_LIMIT, N8nModule.MAX_CONCURRENCY_LIMIT)
+        set(value) = prefs.edit {
+            putInt(
+                KEY_N8N_CONCURRENCY_LIMIT,
+                value.coerceIn(N8nModule.MIN_CONCURRENCY_LIMIT, N8nModule.MAX_CONCURRENCY_LIMIT),
+            )
+        }
+
     var allowLanAccess: Boolean
         get() = prefs.getBoolean(KEY_ALLOW_LAN_ACCESS, true)
         set(value) = prefs.edit { putBoolean(KEY_ALLOW_LAN_ACCESS, value) }
@@ -186,6 +196,7 @@ class AppPreferences internal constructor(
         private const val KEY_START_ON_BOOT = "start_on_boot"
         private const val KEY_ONLY_WHILE_CHARGING = "only_while_charging"
         private const val KEY_NODE_MAX_OLD_SPACE_MB = "node_max_old_space_mb"
+        private const val KEY_N8N_CONCURRENCY_LIMIT = "n8n_concurrency_limit"
         private const val KEY_ALLOW_LAN_ACCESS = "allow_lan_access"
         private const val KEY_WEBHOOK_BASE_URL = "webhook_base_url"
         private const val KEY_CLOUDFLARED_TOKEN = "cloudflared_token"

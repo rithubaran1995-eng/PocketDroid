@@ -15,7 +15,12 @@ class N8nModuleTest {
         assertFalse(env.containsKey("N8N_HOST"))
         assertEquals("/root/.n8n", env["N8N_USER_FOLDER"])
         assertEquals("/root/.n8n-files", env["N8N_RESTRICT_FILE_ACCESS_TO"])
+        assertEquals("filesystem", env["N8N_DEFAULT_BINARY_DATA_MODE"])
+        assertEquals("/root/.n8n/binaryData", env["N8N_BINARY_DATA_STORAGE_PATH"])
+        assertEquals("64", env["N8N_PAYLOAD_SIZE_MAX"])
+        assertEquals("4", env["N8N_CONCURRENCY_PRODUCTION_LIMIT"])
         assertTrue(N8nModule.START_COMMAND.contains("/root/.n8n-files"))
+        assertTrue(N8nModule.START_COMMAND.contains("/root/.n8n/binaryData"))
         assertTrue(N8nModule.START_COMMAND.contains("/root/.n8n/.cache/v8-compile-cache"))
         assertTrue(N8nModule.START_COMMAND.contains("chmod 600 /root/.n8n/.n8n/config"))
         assertEquals("false", env["N8N_SECURE_COOKIE"])
@@ -324,5 +329,21 @@ class N8nModuleTest {
         )
         assertEquals("UTC", whitespace["GENERIC_TIMEZONE"])
         assertEquals("UTC", whitespace["TZ"])
+    }
+
+    @Test
+    fun buildStartEnvironmentClampsConcurrencyLimit() {
+        assertEquals(
+            "1",
+            N8nModule.buildStartEnvironment(port = 5678, concurrencyLimit = 0)["N8N_CONCURRENCY_PRODUCTION_LIMIT"],
+        )
+        assertEquals(
+            "6",
+            N8nModule.buildStartEnvironment(port = 5678, concurrencyLimit = 6)["N8N_CONCURRENCY_PRODUCTION_LIMIT"],
+        )
+        assertEquals(
+            "10",
+            N8nModule.buildStartEnvironment(port = 5678, concurrencyLimit = 25)["N8N_CONCURRENCY_PRODUCTION_LIMIT"],
+        )
     }
 }

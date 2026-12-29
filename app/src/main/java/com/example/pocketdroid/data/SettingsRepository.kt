@@ -3,6 +3,7 @@ package com.example.pocketdroid.data
 import android.content.Context
 import com.example.pocketdroid.AppPreferences
 import com.example.pocketdroid.LogStore
+import com.example.pocketdroid.N8nModule
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -13,6 +14,7 @@ data class AppSettings(
     val startOnBoot: Boolean,
     val onlyWhileCharging: Boolean,
     val nodeMaxOldSpaceMb: Int,
+    val n8nConcurrencyLimit: Int = N8nModule.DEFAULT_CONCURRENCY_LIMIT,
     val allowLanAccess: Boolean = true,
     val webhookBaseUrl: String = "",
     val developerMode: Boolean = false,
@@ -53,6 +55,14 @@ class SettingsRepository(
 
     suspend fun setNodeMaxOldSpaceMb(heapMb: Int) = withContext(Dispatchers.IO) {
         preferences.nodeMaxOldSpaceMb = heapMb.coerceIn(256, 4096)
+        _settings.value = readCurrentSettings()
+    }
+
+    suspend fun setN8nConcurrencyLimit(limit: Int) = withContext(Dispatchers.IO) {
+        preferences.n8nConcurrencyLimit = limit.coerceIn(
+            N8nModule.MIN_CONCURRENCY_LIMIT,
+            N8nModule.MAX_CONCURRENCY_LIMIT,
+        )
         _settings.value = readCurrentSettings()
     }
 
@@ -183,6 +193,7 @@ class SettingsRepository(
         startOnBoot = preferences.startOnBoot,
         onlyWhileCharging = preferences.onlyWhileCharging,
         nodeMaxOldSpaceMb = preferences.nodeMaxOldSpaceMb,
+        n8nConcurrencyLimit = preferences.n8nConcurrencyLimit,
         allowLanAccess = preferences.allowLanAccess,
         webhookBaseUrl = preferences.webhookBaseUrl,
         developerMode = preferences.developerMode,

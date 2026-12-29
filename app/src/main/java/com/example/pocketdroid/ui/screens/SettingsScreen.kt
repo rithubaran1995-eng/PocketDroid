@@ -8,6 +8,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
@@ -171,6 +172,7 @@ fun SettingsRoute(
         onUpdateDdnsNow = viewModel::onUpdateDdnsNow,
         onRestartN8n = viewModel::onRestartN8n,
         onNodeHeapChanged = viewModel::onNodeHeapChanged,
+        onN8nConcurrencyChanged = viewModel::onN8nConcurrencyChanged,
         onBackupN8nData = viewModel::onBackUpN8nDataClicked,
         onExportBackupToPhone = { exportBackupLauncher.launch(BackupBundle.buildBackupFileName()) },
         onImportBackup = {
@@ -205,6 +207,7 @@ fun SettingsContent(
     onRequestBatterySettings: () -> Unit,
     onCopyAdbCommand: () -> Unit,
     modifier: Modifier = Modifier,
+    onN8nConcurrencyChanged: (Int) -> Unit = {},
     onLogsInMemoryOnlyChanged: (Boolean) -> Unit = {},
     onBackupScheduleChanged: (BackupSchedule) -> Unit = {},
     onChooseBackupFolder: () -> Unit = {},
@@ -729,7 +732,71 @@ fun SettingsContent(
             }
         }
 
-        // 4. Advanced / Developer Mode
+        // 4. Performance (n8n)
+        item(key = "performance") {
+            SectionCard(title = "Performance") {
+                Text(
+                    text = if (uiState.developerMode) {
+                        "Node.js Memory Limit — sets NODE_OPTIONS=--max-old-space-size=${uiState.nodeMaxOldSpaceMb} MB (2048 MB recommended on 8 GB+ phones)."
+                    } else {
+                        "Node.js Memory Limit — pick 2048 MB on 8 GB+ phones for heavy workflows."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    SettingsViewModel.NODE_HEAP_OPTIONS_MB.forEach { mb ->
+                        FilterChip(
+                            selected = uiState.nodeMaxOldSpaceMb == mb,
+                            onClick = { onNodeHeapChanged(mb) },
+                            label = { Text(text = "$mb MB") },
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                Text(
+                    text = "Max parallel executions",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = if (uiState.developerMode) {
+                        "Sets N8N_CONCURRENCY_PRODUCTION_LIMIT=${uiState.n8nConcurrencyLimit} to prevent out-of-memory crashes on heavy workflows."
+                    } else {
+                        "Limits simultaneous workflow runs to prevent out-of-memory crashes on heavy workflows."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(SettingsViewModel.CONCURRENCY_OPTIONS) { limit ->
+                        FilterChip(
+                            selected = uiState.n8nConcurrencyLimit == limit,
+                            onClick = { onN8nConcurrencyChanged(limit) },
+                            label = { Text(text = "$limit") },
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        )
+                    }
+                }
+
+                if (uiState.restartN8nNeeded) {
+                    TonalActionButton(
+                        text = "Restart n8n to apply",
+                        onClick = onRestartN8n,
+                        icon = Icons.Outlined.Refresh,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        }
+
+        // 5. Advanced / Developer Mode
         item(key = "developer_mode") {
             SectionCard(
                 title = "Advanced / Developer Mode",
@@ -772,26 +839,6 @@ fun SettingsContent(
         }
 
         if (uiState.developerMode) {
-            item(key = "node_heap") {
-                SectionCard(title = "Node.js Memory Limit (n8n)") {
-                    Text(
-                        text = "Sets NODE_OPTIONS=--max-old-space-size=${uiState.nodeMaxOldSpaceMb} MB for n8n.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(SettingsViewModel.NODE_HEAP_OPTIONS_MB) { mb ->
-                            FilterChip(
-                                selected = uiState.nodeMaxOldSpaceMb == mb,
-                                onClick = { onNodeHeapChanged(mb) },
-                                label = { Text(text = "$mb MB") },
-                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                            )
-                        }
-                    }
-                }
-            }
-
             item(key = "ppk") {
                 SectionCard(title = "Android 12+ Phantom Process Killer") {
                     Text(
@@ -940,7 +987,8 @@ private fun SettingsPreview() {
                 developerMode = true,
                 startOnBoot = true,
                 onlyWhileCharging = true,
-                nodeMaxOldSpaceMb = 1024,
+                nodeMaxOldSpaceMb = 2048,
+                n8nConcurrencyLimit = 4,
                 allowLanAccess = true,
                 webhookBaseUrl = "http://192.168.43.1:5678/",
                 webhookBaseUrlDraft = "http://192.168.43.1:5678/",

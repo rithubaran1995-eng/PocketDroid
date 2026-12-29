@@ -300,6 +300,22 @@ class EverydayUiTest {
             ),
         )
     }
+
+    @Test
+    fun n8nConcurrencyLimitPreferenceDefaultsPersistsAndClamps() {
+        val fakePrefs = InMemorySharedPreferences()
+        val appPrefs = AppPreferences(fakePrefs)
+        assertEquals(4, appPrefs.n8nConcurrencyLimit)
+
+        appPrefs.n8nConcurrencyLimit = 6
+        assertEquals(6, AppPreferences(fakePrefs).n8nConcurrencyLimit)
+
+        appPrefs.n8nConcurrencyLimit = 0
+        assertEquals(1, appPrefs.n8nConcurrencyLimit)
+
+        appPrefs.n8nConcurrencyLimit = 99
+        assertEquals(10, appPrefs.n8nConcurrencyLimit)
+    }
 }
 
 internal class InMemorySharedPreferences : SharedPreferences {
