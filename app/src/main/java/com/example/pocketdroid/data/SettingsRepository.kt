@@ -13,8 +13,12 @@ import kotlinx.coroutines.withContext
 data class AppSettings(
     val startOnBoot: Boolean,
     val onlyWhileCharging: Boolean,
-    val nodeMaxOldSpaceMb: Int,
-    val n8nConcurrencyLimit: Int = N8nModule.DEFAULT_CONCURRENCY_LIMIT,
+    val nodeMaxOldSpaceMb: Int = DeviceRamTuner.AUTO_VALUE,
+    val n8nConcurrencyLimit: Int = DeviceRamTuner.AUTO_VALUE,
+    val detectedTotalRamMb: Long = DeviceRamTuner.DEFAULT_FALLBACK_RAM_MB,
+    val detectedTotalRamGb: Long = DeviceRamTuner.formatRamGb(detectedTotalRamMb),
+    val effectiveNodeHeapMb: Int = DeviceRamTuner.resolveNodeHeapMb(nodeMaxOldSpaceMb, detectedTotalRamMb),
+    val effectiveConcurrencyLimit: Int = DeviceRamTuner.resolveConcurrency(n8nConcurrencyLimit, detectedTotalRamMb),
     val allowLanAccess: Boolean = true,
     val webhookBaseUrl: String = "",
     val developerMode: Boolean = false,
@@ -39,6 +43,10 @@ class SettingsRepository(
     private val supervisorRepository: SupervisorRepository,
     private val appContext: Context? = null,
 ) {
+    private val detectedTotalRamMb: Long by lazy {
+        appContext?.let { DeviceRamTuner.readTotalRamMb(it) } ?: DeviceRamTuner.DEFAULT_FALLBACK_RAM_MB
+    }
+
     private val _settings = MutableStateFlow(readCurrentSettings())
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
 
@@ -54,15 +62,23 @@ class SettingsRepository(
     }
 
     suspend fun setNodeMaxOldSpaceMb(heapMb: Int) = withContext(Dispatchers.IO) {
-        preferences.nodeMaxOldSpaceMb = heapMb.coerceIn(256, 4096)
+        preferences.nodeMaxOldSpaceMb = if (heapMb == DeviceRamTuner.AUTO_VALUE) {
+            DeviceRamTuner.AUTO_VALUE
+        } else {
+            heapMb.coerceIn(256, 4096)
+        }
         _settings.value = readCurrentSettings()
     }
 
     suspend fun setN8nConcurrencyLimit(limit: Int) = withContext(Dispatchers.IO) {
-        preferences.n8nConcurrencyLimit = limit.coerceIn(
-            N8nModule.MIN_CONCURRENCY_LIMIT,
-            N8nModule.MAX_CONCURRENCY_LIMIT,
-        )
+        preferences.n8nConcurrencyLimit = if (limit == DeviceRamTuner.AUTO_VALUE) {
+            DeviceRamTuner.AUTO_VALUE
+        } else {
+            limit.coerceIn(
+                N8nModule.MIN_CONCURRENCY_LIMIT,
+                N8nModule.MAX_CONCURRENCY_LIMIT,
+            )
+        }
         _settings.value = readCurrentSettings()
     }
 
@@ -179,7 +195,11 @@ class SettingsRepository(
     suspend fun applyOperations(operations: BackupOperations) = withContext(Dispatchers.IO) {
         preferences.startOnBoot = operations.startOnBoot
         preferences.onlyWhileCharging = operations.onlyWhileCharging
-        preferences.nodeMaxOldSpaceMb = operations.nodeMaxOldSpaceMb.coerceIn(256, 4096)
+        preferences.nodeMaxOldSpaceMb = if (operations.nodeMaxOldSpaceMb == DeviceRamTuner.AUTO_VALUE) {
+            DeviceRamTuner.AUTO_VALUE
+        } else {
+            operations.nodeMaxOldSpaceMb.coerceIn(256, 4096)
+        }
         preferences.allowLanAccess = operations.allowLanAccess
         preferences.webhookBaseUrl = operations.webhookBaseUrl.trim()
         preferences.developerMode = operations.developerMode
@@ -194,6 +214,10 @@ class SettingsRepository(
         onlyWhileCharging = preferences.onlyWhileCharging,
         nodeMaxOldSpaceMb = preferences.nodeMaxOldSpaceMb,
         n8nConcurrencyLimit = preferences.n8nConcurrencyLimit,
+        detectedTotalRamMb = detectedTotalRamMb,
+        detectedTotalRamGb = DeviceRamTuner.formatRamGb(detectedTotalRamMb),
+        effectiveNodeHeapMb = DeviceRamTuner.resolveNodeHeapMb(preferences.nodeMaxOldSpaceMb, detectedTotalRamMb),
+        effectiveConcurrencyLimit = DeviceRamTuner.resolveConcurrency(preferences.n8nConcurrencyLimit, detectedTotalRamMb),
         allowLanAccess = preferences.allowLanAccess,
         webhookBaseUrl = preferences.webhookBaseUrl,
         developerMode = preferences.developerMode,

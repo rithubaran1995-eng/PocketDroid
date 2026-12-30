@@ -251,7 +251,13 @@ object BackupBundle {
         if (operations.startOnBoot) parts.add("Boot start ON")
         if (operations.onlyWhileCharging) parts.add("Charging-only ON")
         parts.add("LAN ${if (operations.allowLanAccess) "ON" else "OFF"}")
-        parts.add("Heap ${operations.nodeMaxOldSpaceMb} MB")
+        parts.add(
+            if (operations.nodeMaxOldSpaceMb == DeviceRamTuner.AUTO_VALUE) {
+                "Heap Auto"
+            } else {
+                "Heap ${operations.nodeMaxOldSpaceMb} MB"
+            },
+        )
         if (operations.webhookBaseUrl.isNotBlank()) parts.add("Webhook URL set")
         if (operations.developerMode) parts.add("Dev mode ON")
         if (operations.logsInMemoryOnly) parts.add("RAM-only logs ON")

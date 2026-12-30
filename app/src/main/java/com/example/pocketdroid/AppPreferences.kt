@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import androidx.core.content.edit
 import com.example.pocketdroid.data.BackupSchedule
 import com.example.pocketdroid.data.DdnsProvider
+import com.example.pocketdroid.data.DeviceRamTuner
 import com.example.pocketdroid.security.SecretStore
 
 class AppPreferences internal constructor(
@@ -37,17 +38,31 @@ class AppPreferences internal constructor(
         set(value) = prefs.edit { putBoolean(KEY_ONLY_WHILE_CHARGING, value) }
 
     var nodeMaxOldSpaceMb: Int
-        get() = prefs.getInt(KEY_NODE_MAX_OLD_SPACE_MB, DEFAULT_NODE_MAX_OLD_SPACE_MB)
-        set(value) = prefs.edit { putInt(KEY_NODE_MAX_OLD_SPACE_MB, value) }
+        get() {
+            val raw = prefs.getInt(KEY_NODE_MAX_OLD_SPACE_MB, AUTO_VALUE)
+            return if (raw == AUTO_VALUE) AUTO_VALUE else raw.coerceIn(256, 4096)
+        }
+        set(value) = prefs.edit {
+            val normalized = if (value == AUTO_VALUE) AUTO_VALUE else value.coerceIn(256, 4096)
+            putInt(KEY_NODE_MAX_OLD_SPACE_MB, normalized)
+        }
 
     var n8nConcurrencyLimit: Int
-        get() = prefs.getInt(KEY_N8N_CONCURRENCY_LIMIT, N8nModule.DEFAULT_CONCURRENCY_LIMIT)
-            .coerceIn(N8nModule.MIN_CONCURRENCY_LIMIT, N8nModule.MAX_CONCURRENCY_LIMIT)
+        get() {
+            val raw = prefs.getInt(KEY_N8N_CONCURRENCY_LIMIT, AUTO_VALUE)
+            return if (raw == AUTO_VALUE) {
+                AUTO_VALUE
+            } else {
+                raw.coerceIn(N8nModule.MIN_CONCURRENCY_LIMIT, N8nModule.MAX_CONCURRENCY_LIMIT)
+            }
+        }
         set(value) = prefs.edit {
-            putInt(
-                KEY_N8N_CONCURRENCY_LIMIT,
-                value.coerceIn(N8nModule.MIN_CONCURRENCY_LIMIT, N8nModule.MAX_CONCURRENCY_LIMIT),
-            )
+            val normalized = if (value == AUTO_VALUE) {
+                AUTO_VALUE
+            } else {
+                value.coerceIn(N8nModule.MIN_CONCURRENCY_LIMIT, N8nModule.MAX_CONCURRENCY_LIMIT)
+            }
+            putInt(KEY_N8N_CONCURRENCY_LIMIT, normalized)
         }
 
     var allowLanAccess: Boolean
@@ -220,6 +235,6 @@ class AppPreferences internal constructor(
         private const val KEY_BACKUP_FOLDER_LABEL = "backup_folder_label"
         private const val KEY_LAST_AUTO_BACKUP_AT_MS = "last_auto_backup_at_ms"
         private const val KEY_MODULE_ENABLED_PREFIX = "module_enabled_"
-        private const val DEFAULT_NODE_MAX_OLD_SPACE_MB = 1024
+        const val AUTO_VALUE = DeviceRamTuner.AUTO_VALUE
     }
 }

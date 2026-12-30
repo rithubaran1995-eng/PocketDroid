@@ -346,4 +346,39 @@ class N8nModuleTest {
             N8nModule.buildStartEnvironment(port = 5678, concurrencyLimit = 25)["N8N_CONCURRENCY_PRODUCTION_LIMIT"],
         )
     }
+
+    @Test
+    fun autoRamTunerFeedsResolvedValuesIntoStartEnvironment() {
+        val autoHeap = com.example.pocketdroid.data.DeviceRamTuner.resolveNodeHeapMb(
+            configuredValue = AppPreferences.AUTO_VALUE,
+            totalRamMb = 8192L,
+        )
+        val autoConcurrency = com.example.pocketdroid.data.DeviceRamTuner.resolveConcurrency(
+            configuredValue = AppPreferences.AUTO_VALUE,
+            totalRamMb = 8192L,
+        )
+        val autoEnv = N8nModule.buildStartEnvironment(
+            port = 5678,
+            maxOldSpaceMb = autoHeap,
+            concurrencyLimit = autoConcurrency,
+        )
+        assertEquals(
+            "--max-old-space-size=2048 --dns-result-order=ipv4first --no-network-family-autoselection",
+            autoEnv["NODE_OPTIONS"],
+        )
+        assertEquals("4", autoEnv["N8N_CONCURRENCY_PRODUCTION_LIMIT"])
+
+        val manualHeap = com.example.pocketdroid.data.DeviceRamTuner.resolveNodeHeapMb(1024, 8192L)
+        val manualConcurrency = com.example.pocketdroid.data.DeviceRamTuner.resolveConcurrency(6, 8192L)
+        val manualEnv = N8nModule.buildStartEnvironment(
+            port = 5678,
+            maxOldSpaceMb = manualHeap,
+            concurrencyLimit = manualConcurrency,
+        )
+        assertEquals(
+            "--max-old-space-size=1024 --dns-result-order=ipv4first --no-network-family-autoselection",
+            manualEnv["NODE_OPTIONS"],
+        )
+        assertEquals("6", manualEnv["N8N_CONCURRENCY_PRODUCTION_LIMIT"])
+    }
 }

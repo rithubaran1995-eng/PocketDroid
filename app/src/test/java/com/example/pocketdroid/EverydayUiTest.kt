@@ -305,16 +305,41 @@ class EverydayUiTest {
     fun n8nConcurrencyLimitPreferenceDefaultsPersistsAndClamps() {
         val fakePrefs = InMemorySharedPreferences()
         val appPrefs = AppPreferences(fakePrefs)
-        assertEquals(4, appPrefs.n8nConcurrencyLimit)
+        assertEquals(AppPreferences.AUTO_VALUE, appPrefs.n8nConcurrencyLimit)
 
         appPrefs.n8nConcurrencyLimit = 6
         assertEquals(6, AppPreferences(fakePrefs).n8nConcurrencyLimit)
 
-        appPrefs.n8nConcurrencyLimit = 0
+        appPrefs.n8nConcurrencyLimit = -1
         assertEquals(1, appPrefs.n8nConcurrencyLimit)
 
         appPrefs.n8nConcurrencyLimit = 99
         assertEquals(10, appPrefs.n8nConcurrencyLimit)
+
+        appPrefs.n8nConcurrencyLimit = AppPreferences.AUTO_VALUE
+        assertEquals(AppPreferences.AUTO_VALUE, AppPreferences(fakePrefs).n8nConcurrencyLimit)
+    }
+
+    @Test
+    fun nodeMaxOldSpaceMbPreferenceDefaultsToAutoAndPreservesManualOverride() {
+        val fakePrefs = InMemorySharedPreferences()
+        val appPrefs = AppPreferences(fakePrefs)
+        assertEquals(AppPreferences.AUTO_VALUE, appPrefs.nodeMaxOldSpaceMb)
+
+        appPrefs.nodeMaxOldSpaceMb = 2048
+        assertEquals(2048, AppPreferences(fakePrefs).nodeMaxOldSpaceMb)
+
+        appPrefs.nodeMaxOldSpaceMb = 64
+        assertEquals(256, appPrefs.nodeMaxOldSpaceMb)
+
+        appPrefs.nodeMaxOldSpaceMb = 8192
+        assertEquals(4096, appPrefs.nodeMaxOldSpaceMb)
+
+        appPrefs.nodeMaxOldSpaceMb = AppPreferences.AUTO_VALUE
+        assertEquals(AppPreferences.AUTO_VALUE, AppPreferences(fakePrefs).nodeMaxOldSpaceMb)
+
+        val autoOps = BackupOperations(nodeMaxOldSpaceMb = AppPreferences.AUTO_VALUE)
+        assertTrue(BackupBundle.formatOperationsSummary(autoOps).contains("Heap Auto"))
     }
 }
 

@@ -3,6 +3,7 @@ package com.example.pocketdroid
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
+import com.example.pocketdroid.data.DeviceRamTuner
 import com.example.pocketdroid.runtime.AlpineInstaller
 import com.example.pocketdroid.runtime.InstallNetworkGuard
 import com.example.pocketdroid.runtime.ProcessManager
@@ -183,7 +184,13 @@ class N8nModule : Module {
                     throw IllegalStateException("Failed to install Node.js/npm (exit $nodeExit)")
                 }
 
-                val installEnv = mapOf("NODE_OPTIONS" to buildNodeOptions(prefs.nodeMaxOldSpaceMb))
+                val totalRamMb = appContext?.let { DeviceRamTuner.readTotalRamMb(it) }
+                    ?: DeviceRamTuner.DEFAULT_FALLBACK_RAM_MB
+                val effectiveInstallHeapMb = DeviceRamTuner.resolveNodeHeapMb(
+                    configuredValue = prefs.nodeMaxOldSpaceMb,
+                    totalRamMb = totalRamMb,
+                )
+                val installEnv = mapOf("NODE_OPTIONS" to buildNodeOptions(effectiveInstallHeapMb))
                 val n8nExit = runBlocking {
                     proot.execBlocking(
                         tag = TAG,
@@ -256,14 +263,28 @@ class N8nModule : Module {
         lastHealthError = null
         healthTracker.reset()
         try {
+            val totalRamMb = appContext?.let { DeviceRamTuner.readTotalRamMb(it) }
+                ?: DeviceRamTuner.DEFAULT_FALLBACK_RAM_MB
+            val effectiveHeapMb = DeviceRamTuner.resolveNodeHeapMb(
+                configuredValue = prefs.nodeMaxOldSpaceMb,
+                totalRamMb = totalRamMb,
+            )
+            val effectiveConcurrency = DeviceRamTuner.resolveConcurrency(
+                configuredValue = prefs.n8nConcurrencyLimit,
+                totalRamMb = totalRamMb,
+            )
             val env = buildStartEnvironment(
                 port = port,
-                maxOldSpaceMb = prefs.nodeMaxOldSpaceMb,
+                maxOldSpaceMb = effectiveHeapMb,
                 allowLanAccess = prefs.allowLanAccess,
                 webhookBaseUrl = prefs.webhookBaseUrl,
-                concurrencyLimit = prefs.n8nConcurrencyLimit,
+                concurrencyLimit = effectiveConcurrency,
             )
-            LogStore.append(TAG, "Starting n8n on port $port", LogStore.Level.INFO)
+            LogStore.append(
+                TAG,
+                "Starting n8n on port $port (heap=${effectiveHeapMb}MB, concurrency=$effectiveConcurrency)",
+                LogStore.Level.INFO,
+            )
             val process = proot.spawn(
                 tag = TAG,
                 shellCommand = START_COMMAND,

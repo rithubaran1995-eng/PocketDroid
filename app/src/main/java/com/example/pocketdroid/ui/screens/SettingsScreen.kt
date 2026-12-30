@@ -45,21 +45,25 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.pocketdroid.data.BackupBundle
 import com.example.pocketdroid.data.BackupFormat
 import com.example.pocketdroid.data.BackupSchedule
 import com.example.pocketdroid.data.DdnsProvider
+import com.example.pocketdroid.data.DeviceRamTuner
 import com.example.pocketdroid.data.RuntimePathsInfo
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -734,27 +738,36 @@ fun SettingsContent(
 
         // 4. Performance (n8n)
         item(key = "performance") {
+            val isHeapAuto = uiState.nodeMaxOldSpaceMb == DeviceRamTuner.AUTO_VALUE
+            val isConcurrencyAuto = uiState.n8nConcurrencyLimit == DeviceRamTuner.AUTO_VALUE
             SectionCard(title = "Performance") {
                 Text(
-                    text = if (uiState.developerMode) {
-                        "Node.js Memory Limit — sets NODE_OPTIONS=--max-old-space-size=${uiState.nodeMaxOldSpaceMb} MB (2048 MB recommended on 8 GB+ phones)."
-                    } else {
-                        "Node.js Memory Limit — pick 2048 MB on 8 GB+ phones for heavy workflows."
+                    text = when {
+                        isHeapAuto && uiState.developerMode ->
+                            "Node.js Memory Limit — Auto (${uiState.effectiveNodeHeapMb} MB for ${uiState.detectedTotalRamGb} GB RAM) • NODE_OPTIONS=--max-old-space-size=${uiState.effectiveNodeHeapMb}."
+                        isHeapAuto ->
+                            "Node.js Memory Limit — Auto (${uiState.effectiveNodeHeapMb} MB for ${uiState.detectedTotalRamGb} GB RAM), tuned automatically for your phone."
+                        uiState.developerMode ->
+                            "Node.js Memory Limit — Manual • NODE_OPTIONS=--max-old-space-size=${uiState.effectiveNodeHeapMb} MB."
+                        else ->
+                            "Node.js Memory Limit — Manual limit: ${uiState.effectiveNodeHeapMb} MB."
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    SettingsViewModel.NODE_HEAP_OPTIONS_MB.forEach { mb ->
-                        FilterChip(
-                            selected = uiState.nodeMaxOldSpaceMb == mb,
-                            onClick = { onNodeHeapChanged(mb) },
-                            label = { Text(text = "$mb MB") },
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                        )
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        SettingsViewModel.NODE_HEAP_OPTIONS_MB.forEach { mb ->
+                            FilterChip(
+                                selected = uiState.nodeMaxOldSpaceMb == mb,
+                                onClick = { onNodeHeapChanged(mb) },
+                                label = { Text(text = if (mb == DeviceRamTuner.AUTO_VALUE) "Auto" else "$mb MB") },
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                            )
+                        }
                     }
                 }
 
@@ -766,22 +779,32 @@ fun SettingsContent(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = if (uiState.developerMode) {
-                        "Sets N8N_CONCURRENCY_PRODUCTION_LIMIT=${uiState.n8nConcurrencyLimit} to prevent out-of-memory crashes on heavy workflows."
-                    } else {
-                        "Limits simultaneous workflow runs to prevent out-of-memory crashes on heavy workflows."
+                    text = when {
+                        isConcurrencyAuto && uiState.developerMode ->
+                            "Auto (${uiState.effectiveConcurrencyLimit} parallel runs) • N8N_CONCURRENCY_PRODUCTION_LIMIT=${uiState.effectiveConcurrencyLimit}."
+                        isConcurrencyAuto ->
+                            "Auto (${uiState.effectiveConcurrencyLimit} parallel runs) — prevents out-of-memory crashes on heavy workflows."
+                        uiState.developerMode ->
+                            "Manual • N8N_CONCURRENCY_PRODUCTION_LIMIT=${uiState.effectiveConcurrencyLimit}."
+                        else ->
+                            "Limits simultaneous workflow runs to prevent out-of-memory crashes on heavy workflows."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(SettingsViewModel.CONCURRENCY_OPTIONS) { limit ->
-                        FilterChip(
-                            selected = uiState.n8nConcurrencyLimit == limit,
-                            onClick = { onN8nConcurrencyChanged(limit) },
-                            label = { Text(text = "$limit") },
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                        )
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        SettingsViewModel.CONCURRENCY_OPTIONS.forEach { limit ->
+                            FilterChip(
+                                selected = uiState.n8nConcurrencyLimit == limit,
+                                onClick = { onN8nConcurrencyChanged(limit) },
+                                label = { Text(text = if (limit == DeviceRamTuner.AUTO_VALUE) "Auto" else "$limit") },
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                            )
+                        }
                     }
                 }
 
@@ -987,8 +1010,11 @@ private fun SettingsPreview() {
                 developerMode = true,
                 startOnBoot = true,
                 onlyWhileCharging = true,
-                nodeMaxOldSpaceMb = 2048,
-                n8nConcurrencyLimit = 4,
+                nodeMaxOldSpaceMb = DeviceRamTuner.AUTO_VALUE,
+                n8nConcurrencyLimit = DeviceRamTuner.AUTO_VALUE,
+                detectedTotalRamGb = 8L,
+                effectiveNodeHeapMb = 2048,
+                effectiveConcurrencyLimit = 4,
                 allowLanAccess = true,
                 webhookBaseUrl = "http://192.168.43.1:5678/",
                 webhookBaseUrlDraft = "http://192.168.43.1:5678/",

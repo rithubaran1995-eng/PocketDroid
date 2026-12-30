@@ -9,6 +9,7 @@ import com.example.pocketdroid.N8nModule
 import com.example.pocketdroid.data.BackupPreview
 import com.example.pocketdroid.data.BackupSchedule
 import com.example.pocketdroid.data.DdnsProvider
+import com.example.pocketdroid.data.DeviceRamTuner
 import com.example.pocketdroid.data.LocalNetworkAddressMonitor
 import com.example.pocketdroid.data.ModulesRepository
 import com.example.pocketdroid.data.RuntimePathsInfo
@@ -29,8 +30,11 @@ data class SettingsUiState(
     val isLoading: Boolean = true,
     val startOnBoot: Boolean = false,
     val onlyWhileCharging: Boolean = false,
-    val nodeMaxOldSpaceMb: Int = 1024,
-    val n8nConcurrencyLimit: Int = N8nModule.DEFAULT_CONCURRENCY_LIMIT,
+    val nodeMaxOldSpaceMb: Int = DeviceRamTuner.AUTO_VALUE,
+    val n8nConcurrencyLimit: Int = DeviceRamTuner.AUTO_VALUE,
+    val detectedTotalRamGb: Long = 4L,
+    val effectiveNodeHeapMb: Int = 768,
+    val effectiveConcurrencyLimit: Int = 2,
     val allowLanAccess: Boolean = true,
     val webhookBaseUrl: String = "",
     val webhookBaseUrlDraft: String = "",
@@ -108,6 +112,9 @@ class SettingsViewModel(
                         onlyWhileCharging = settings.onlyWhileCharging,
                         nodeMaxOldSpaceMb = settings.nodeMaxOldSpaceMb,
                         n8nConcurrencyLimit = settings.n8nConcurrencyLimit,
+                        detectedTotalRamGb = settings.detectedTotalRamGb,
+                        effectiveNodeHeapMb = settings.effectiveNodeHeapMb,
+                        effectiveConcurrencyLimit = settings.effectiveConcurrencyLimit,
                         allowLanAccess = settings.allowLanAccess,
                         webhookBaseUrl = settings.webhookBaseUrl,
                         webhookBaseUrlDraft = if (shouldSyncDraft) settings.webhookBaseUrl else current.webhookBaseUrlDraft,
@@ -434,8 +441,13 @@ class SettingsViewModel(
 
     fun onNodeHeapChanged(heapMb: Int) {
         viewModelScope.launch {
-            val changed = heapMb != _uiState.value.nodeMaxOldSpaceMb
-            settingsRepository.setNodeMaxOldSpaceMb(heapMb)
+            val normalized = if (heapMb == DeviceRamTuner.AUTO_VALUE) {
+                DeviceRamTuner.AUTO_VALUE
+            } else {
+                heapMb.coerceIn(256, 4096)
+            }
+            val changed = normalized != _uiState.value.nodeMaxOldSpaceMb
+            settingsRepository.setNodeMaxOldSpaceMb(normalized)
             val n8nActive = changed && isN8nActive()
             _uiState.update {
                 it.copy(restartN8nNeeded = it.restartN8nNeeded || n8nActive)
@@ -445,12 +457,16 @@ class SettingsViewModel(
 
     fun onN8nConcurrencyChanged(limit: Int) {
         viewModelScope.launch {
-            val clamped = limit.coerceIn(
-                N8nModule.MIN_CONCURRENCY_LIMIT,
-                N8nModule.MAX_CONCURRENCY_LIMIT,
-            )
-            val changed = clamped != _uiState.value.n8nConcurrencyLimit
-            settingsRepository.setN8nConcurrencyLimit(clamped)
+            val normalized = if (limit == DeviceRamTuner.AUTO_VALUE) {
+                DeviceRamTuner.AUTO_VALUE
+            } else {
+                limit.coerceIn(
+                    N8nModule.MIN_CONCURRENCY_LIMIT,
+                    N8nModule.MAX_CONCURRENCY_LIMIT,
+                )
+            }
+            val changed = normalized != _uiState.value.n8nConcurrencyLimit
+            settingsRepository.setN8nConcurrencyLimit(normalized)
             val n8nActive = changed && isN8nActive()
             _uiState.update {
                 it.copy(restartN8nNeeded = it.restartN8nNeeded || n8nActive)
@@ -627,7 +643,7 @@ class SettingsViewModel(
     companion object {
         const val PPK_ADB_COMMAND =
             "adb shell device_config put activity_manager max_phantom_processes 2147483647"
-        val NODE_HEAP_OPTIONS_MB = listOf(512, 768, 1024, 1536, 2048)
-        val CONCURRENCY_OPTIONS = listOf(2, 4, 6, 8)
+        val NODE_HEAP_OPTIONS_MB = listOf(DeviceRamTuner.AUTO_VALUE, 512, 768, 1024, 1536, 2048, 3072)
+        val CONCURRENCY_OPTIONS = listOf(DeviceRamTuner.AUTO_VALUE, 2, 4, 6, 8)
     }
 }
