@@ -707,23 +707,27 @@ class SupervisorService : Service() {
     }
 
     private fun logDebug(message: String) {
-        Log.d(TAG, message)
-        LogStore.append(TAG, message, LogStore.Level.DEBUG)
+        val safeMessage = LogStore.redactSensitiveText(message)
+        Log.d(TAG, safeMessage)
+        LogStore.append(TAG, safeMessage, LogStore.Level.DEBUG)
     }
 
     private fun logInfo(message: String) {
-        Log.i(TAG, message)
-        LogStore.append(TAG, message, LogStore.Level.INFO)
+        val safeMessage = LogStore.redactSensitiveText(message)
+        Log.i(TAG, safeMessage)
+        LogStore.append(TAG, safeMessage, LogStore.Level.INFO)
     }
 
     private fun logWarn(message: String) {
-        Log.w(TAG, message)
-        LogStore.append(TAG, message, LogStore.Level.WARN)
+        val safeMessage = LogStore.redactSensitiveText(message)
+        Log.w(TAG, safeMessage)
+        LogStore.append(TAG, safeMessage, LogStore.Level.WARN)
     }
 
     private fun logError(message: String, throwable: Throwable? = null) {
-        Log.e(TAG, message, throwable)
-        LogStore.append(TAG, message, LogStore.Level.ERROR)
+        val safeMessage = LogStore.redactSensitiveText(message)
+        Log.e(TAG, safeMessage, throwable)
+        LogStore.append(TAG, safeMessage, LogStore.Level.ERROR)
     }
 
     companion object {

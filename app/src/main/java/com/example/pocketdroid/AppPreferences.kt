@@ -73,7 +73,7 @@ class AppPreferences internal constructor(
         }
 
     var allowLanAccess: Boolean
-        get() = prefs.getBoolean(KEY_ALLOW_LAN_ACCESS, true)
+        get() = prefs.getBoolean(KEY_ALLOW_LAN_ACCESS, false)
         set(value) = prefs.edit { putBoolean(KEY_ALLOW_LAN_ACCESS, value) }
 
     var webhookBaseUrl: String

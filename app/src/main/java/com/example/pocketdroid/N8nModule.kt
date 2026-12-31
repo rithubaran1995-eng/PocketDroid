@@ -592,9 +592,6 @@ class N8nModule : Module {
             val trimmedWebhookUrl = webhookBaseUrl.trim()
             val hasValidWebhookUrl = trimmedWebhookUrl.isNotEmpty() &&
                 com.example.pocketdroid.data.LocalNetworkAddressMonitor.isValidWebhookAddress(trimmedWebhookUrl)
-            val useSecureCookie = !allowLanAccess &&
-                hasValidWebhookUrl &&
-                trimmedWebhookUrl.startsWith("https://", ignoreCase = true)
 
             put("N8N_PORT", port.toString())
             put("N8N_LISTEN_ADDRESS", if (allowLanAccess) "0.0.0.0" else "127.0.0.1")
@@ -610,7 +607,8 @@ class N8nModule : Module {
             }
             put("GENERIC_TIMEZONE", effectiveTimeZone)
             put("TZ", effectiveTimeZone)
-            put("N8N_SECURE_COOKIE", if (useSecureCookie) "true" else "false")
+            put("N8N_SECURE_COOKIE", "false")
+            put("N8N_SKIP_AUTH_ON_OAUTH_CALLBACK", "true")
             put("NODE_OPTIONS", buildNodeOptions(maxOldSpaceMb))
             put("NODE_COMPILE_CACHE", NODE_COMPILE_CACHE_DIR)
             put("DB_SQLITE_POOL_SIZE", "4")

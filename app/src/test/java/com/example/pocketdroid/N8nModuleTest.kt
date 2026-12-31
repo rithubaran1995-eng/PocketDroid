@@ -24,6 +24,7 @@ class N8nModuleTest {
         assertTrue(N8nModule.START_COMMAND.contains("/root/.n8n/.cache/v8-compile-cache"))
         assertTrue(N8nModule.START_COMMAND.contains("chmod 600 /root/.n8n/.n8n/config"))
         assertEquals("false", env["N8N_SECURE_COOKIE"])
+        assertEquals("true", env["N8N_SKIP_AUTH_ON_OAUTH_CALLBACK"])
         assertEquals(
             "--max-old-space-size=1024 --dns-result-order=ipv4first --no-network-family-autoselection",
             env["NODE_OPTIONS"],
@@ -88,14 +89,16 @@ class N8nModuleTest {
         assertFalse(invalidWebhookIgnored.containsKey("N8N_WEBHOOK_URL"))
         assertFalse(invalidWebhookIgnored.containsKey("N8N_EDITOR_BASE_URL"))
 
-        // Secure cookie is enabled only when LAN access is OFF and a valid HTTPS webhook URL is configured.
-        val secureHttps = N8nModule.buildStartEnvironment(
+        // Secure cookie always stays false so the built-in Open n8n button (http://127.0.0.1:5678)
+        // continues working even when a remote HTTPS tunnel URL is saved with LAN access OFF.
+        val lanOffWithHttps = N8nModule.buildStartEnvironment(
             port = 5678,
             allowLanAccess = false,
             webhookBaseUrl = "https://n8n.example.com/",
         )
-        assertEquals("true", secureHttps["N8N_SECURE_COOKIE"])
-        assertEquals("127.0.0.1", secureHttps["N8N_LISTEN_ADDRESS"])
+        assertEquals("false", lanOffWithHttps["N8N_SECURE_COOKIE"])
+        assertEquals("true", lanOffWithHttps["N8N_SKIP_AUTH_ON_OAUTH_CALLBACK"])
+        assertEquals("127.0.0.1", lanOffWithHttps["N8N_LISTEN_ADDRESS"])
 
         val lanOnWithHttps = N8nModule.buildStartEnvironment(
             port = 5678,
