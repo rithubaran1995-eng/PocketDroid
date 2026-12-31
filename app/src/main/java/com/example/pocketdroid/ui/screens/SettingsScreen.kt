@@ -39,6 +39,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -66,6 +67,7 @@ import com.example.pocketdroid.data.BackupSchedule
 import com.example.pocketdroid.data.DdnsProvider
 import com.example.pocketdroid.data.DeviceRamTuner
 import com.example.pocketdroid.data.RuntimePathsInfo
+import com.example.pocketdroid.data.StorageBreakdown
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -179,7 +181,10 @@ fun SettingsRoute(
         onNodeHeapChanged = viewModel::onNodeHeapChanged,
         onN8nConcurrencyChanged = viewModel::onN8nConcurrencyChanged,
         onN8nExecutionTimeoutChanged = viewModel::onN8nExecutionTimeoutChanged,
+        onRefreshStorageBreakdown = viewModel::onRefreshStorageBreakdown,
         onClearBinaryCache = viewModel::onClearBinaryCacheClicked,
+        onClearV8Cache = viewModel::onClearV8CacheClicked,
+        onClearDiskLogs = viewModel::onClearDiskLogsClicked,
         onBackupN8nData = viewModel::onBackUpN8nDataClicked,
         onExportBackupToPhone = { exportBackupLauncher.launch(BackupBundle.buildBackupFileName()) },
         onImportBackup = {
@@ -216,7 +221,10 @@ fun SettingsContent(
     modifier: Modifier = Modifier,
     onN8nConcurrencyChanged: (Int) -> Unit = {},
     onN8nExecutionTimeoutChanged: (Int) -> Unit = {},
+    onRefreshStorageBreakdown: () -> Unit = {},
     onClearBinaryCache: () -> Unit = {},
+    onClearV8Cache: () -> Unit = {},
+    onClearDiskLogs: () -> Unit = {},
     onLogsInMemoryOnlyChanged: (Boolean) -> Unit = {},
     onBackupScheduleChanged: (BackupSchedule) -> Unit = {},
     onChooseBackupFolder: () -> Unit = {},
@@ -853,19 +861,76 @@ fun SettingsContent(
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Storage & Cache",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    IconButton(
+                        onClick = onRefreshStorageBreakdown,
+                        enabled = !uiState.isRefreshingStorage,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Refresh,
+                            contentDescription = "Refresh storage usage",
+                        )
+                    }
+                }
+
+                val storage = uiState.storageBreakdown
+                StorageBreakdownRow(
+                    label = "n8n database",
+                    subtitle = "Display only — never cleared",
+                    sizeBytes = storage?.n8nDatabaseBytes,
+                )
+                StorageBreakdownRow(
+                    label = "Binary cache",
+                    subtitle = if (uiState.developerMode) "/root/.n8n/binaryData • auto-pruned after 24h" else "Auto-pruned after 24h on start",
+                    sizeBytes = storage?.binaryCacheBytes,
+                )
+                StorageBreakdownRow(
+                    label = "V8 compile cache",
+                    subtitle = "Regenerates automatically on next n8n start",
+                    sizeBytes = storage?.v8CompileCacheBytes,
+                )
+                StorageBreakdownRow(
+                    label = "Disk logs",
+                    sizeBytes = storage?.appLogsBytes,
+                )
+
                 Text(
                     text = if (uiState.developerMode) {
-                        "Cached binary execution payloads in /root/.n8n/binaryData are auto-pruned after 24h on start. Workflows and /root/.n8n-files stay untouched."
+                        "Workflows, database.sqlite, and /root/.n8n-files stay untouched."
                     } else {
-                        "Temporary execution files are cleaned automatically after 24h on start. Your workflows and saved files stay untouched."
+                        "Your workflows, database, and saved files stay untouched."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+
                 OutlinedActionButton(
                     text = if (uiState.isClearingBinaryCache) "Clearing binary cache…" else "Clear binary cache",
                     onClick = onClearBinaryCache,
                     enabled = !uiState.isClearingBinaryCache,
+                    icon = Icons.Outlined.DeleteSweep,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedActionButton(
+                    text = if (uiState.isClearingV8Cache) "Clearing V8 cache…" else "Clear V8 cache",
+                    onClick = onClearV8Cache,
+                    enabled = !uiState.isClearingV8Cache,
+                    icon = Icons.Outlined.DeleteSweep,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedActionButton(
+                    text = if (uiState.isClearingDiskLogs) "Clearing disk logs…" else "Clear disk logs",
+                    onClick = onClearDiskLogs,
+                    enabled = !uiState.isClearingDiskLogs,
                     icon = Icons.Outlined.DeleteSweep,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -1077,6 +1142,12 @@ private fun SettingsPreview() {
                 detectedTotalRamGb = 8L,
                 effectiveNodeHeapMb = 2048,
                 effectiveConcurrencyLimit = 4,
+                storageBreakdown = StorageBreakdown(
+                    n8nDatabaseBytes = 14L * 1024L * 1024L,
+                    binaryCacheBytes = 6L * 1024L * 1024L,
+                    v8CompileCacheBytes = 28L * 1024L * 1024L,
+                    appLogsBytes = 512L * 1024L,
+                ),
                 allowLanAccess = true,
                 webhookBaseUrl = "http://192.168.43.1:5678/",
                 webhookBaseUrlDraft = "http://192.168.43.1:5678/",
@@ -1103,5 +1174,40 @@ private fun SettingsPreview() {
             onRequestBatterySettings = {},
             onCopyAdbCommand = {},
         )
+    }
+}
+
+@Composable
+internal fun StorageBreakdownRow(
+    label: String,
+    sizeBytes: Long?,
+    subtitle: String? = null,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            if (subtitle != null) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Text(
+                text = sizeBytes?.let { SettingsViewModel.formatFreedBytes(it) } ?: "—",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
     }
 }

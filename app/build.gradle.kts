@@ -36,8 +36,8 @@ android {
         applicationId = "io.github.rithubaran1995_eng.pocketdroid"
         minSdk = 29
         targetSdk = 37
-        versionCode = 23
-        versionName = "1.0.22"
+        versionCode = 24
+        versionName = "1.0.23"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

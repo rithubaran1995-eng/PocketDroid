@@ -355,4 +355,34 @@ class RootfsFileManagerTest {
             tempRoot.deleteRecursively()
         }
     }
+
+    @Test
+    fun measureDirectoryAndFileBytesNoFollowCountsNestedFilesAndSkipsSymlinks() {
+        val tempRoot = java.nio.file.Files.createTempDirectory("pd-storage-measure-test").toFile()
+        try {
+            val missingDir = File(tempRoot, "missing-dir")
+            val missingFile = File(tempRoot, "missing.bin")
+            assertEquals(0L, com.example.pocketdroid.data.RuntimeRepository.measureDirectoryBytesNoFollow(missingDir))
+            assertEquals(0L, com.example.pocketdroid.data.RuntimeRepository.measureRegularFileBytesNoFollow(missingFile))
+
+            val targetDir = File(tempRoot, "cache").apply { mkdirs() }
+            val subDir = File(targetDir, "nested/deeper").apply { mkdirs() }
+            val topFile = File(targetDir, "a.bin").apply { writeBytes(ByteArray(256) { 1 }) }
+            File(subDir, "b.bin").writeBytes(ByteArray(744) { 2 })
+            val outsideFile = File(tempRoot, "outside.bin").apply { writeBytes(ByteArray(2048) { 3 }) }
+            val symlink = File(targetDir, "outside-link.bin")
+            val symlinkCreated = runCatching {
+                java.nio.file.Files.createSymbolicLink(symlink.toPath(), outsideFile.toPath())
+                true
+            }.getOrDefault(false)
+
+            assertEquals(256L, com.example.pocketdroid.data.RuntimeRepository.measureRegularFileBytesNoFollow(topFile))
+            if (symlinkCreated) {
+                assertEquals(0L, com.example.pocketdroid.data.RuntimeRepository.measureRegularFileBytesNoFollow(symlink))
+            }
+            assertEquals(1000L, com.example.pocketdroid.data.RuntimeRepository.measureDirectoryBytesNoFollow(targetDir))
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
 }

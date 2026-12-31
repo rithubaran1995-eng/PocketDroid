@@ -15,6 +15,7 @@ import com.example.pocketdroid.data.ModulesRepository
 import com.example.pocketdroid.data.RuntimePathsInfo
 import com.example.pocketdroid.data.RuntimeRepository
 import com.example.pocketdroid.data.SettingsRepository
+import com.example.pocketdroid.data.StorageBreakdown
 import com.example.pocketdroid.data.SupervisorRepository
 import com.example.pocketdroid.network.RouteCheckResult
 import com.example.pocketdroid.network.RouteVerifier
@@ -36,7 +37,11 @@ data class SettingsUiState(
     val detectedTotalRamGb: Long = 4L,
     val effectiveNodeHeapMb: Int = 768,
     val effectiveConcurrencyLimit: Int = 2,
+    val storageBreakdown: StorageBreakdown? = null,
+    val isRefreshingStorage: Boolean = false,
     val isClearingBinaryCache: Boolean = false,
+    val isClearingV8Cache: Boolean = false,
+    val isClearingDiskLogs: Boolean = false,
     val allowLanAccess: Boolean = true,
     val webhookBaseUrl: String = "",
     val webhookBaseUrlDraft: String = "",
@@ -153,11 +158,13 @@ class SettingsViewModel(
             val exempt = withContext(Dispatchers.IO) {
                 supervisorRepository.isIgnoringBatteryOptimizations()
             }
+            val storage = runtimeRepository.getStorageBreakdown()
             _uiState.update {
                 it.copy(
                     isLoading = false,
                     batteryOptExempt = exempt,
                     pathsInfo = paths,
+                    storageBreakdown = storage,
                 )
             }
         }
@@ -489,11 +496,26 @@ class SettingsViewModel(
         }
     }
 
+    fun onRefreshStorageBreakdown() {
+        if (_uiState.value.isRefreshingStorage) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRefreshingStorage = true) }
+            val storage = runtimeRepository.getStorageBreakdown()
+            _uiState.update {
+                it.copy(
+                    isRefreshingStorage = false,
+                    storageBreakdown = storage,
+                )
+            }
+        }
+    }
+
     fun onClearBinaryCacheClicked() {
         if (_uiState.value.isClearingBinaryCache) return
         viewModelScope.launch {
             _uiState.update { it.copy(isClearingBinaryCache = true) }
             val result = runtimeRepository.clearN8nBinaryCache()
+            val updatedStorage = runtimeRepository.getStorageBreakdown()
             _uiState.update { current ->
                 result.fold(
                     onSuccess = { freedBytes ->
@@ -504,13 +526,79 @@ class SettingsViewModel(
                         }
                         current.copy(
                             isClearingBinaryCache = false,
+                            storageBreakdown = updatedStorage,
                             userMessage = message,
                         )
                     },
                     onFailure = { err ->
                         current.copy(
                             isClearingBinaryCache = false,
+                            storageBreakdown = updatedStorage,
                             userMessage = err.message ?: "Failed to clear binary cache",
+                        )
+                    },
+                )
+            }
+        }
+    }
+
+    fun onClearV8CacheClicked() {
+        if (_uiState.value.isClearingV8Cache) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isClearingV8Cache = true) }
+            val result = runtimeRepository.clearV8CompileCache()
+            val updatedStorage = runtimeRepository.getStorageBreakdown()
+            _uiState.update { current ->
+                result.fold(
+                    onSuccess = { freedBytes ->
+                        val message = if (freedBytes <= 0L) {
+                            "V8 compile cache is already empty"
+                        } else {
+                            "Cleared V8 compile cache (freed ${formatFreedBytes(freedBytes)})"
+                        }
+                        current.copy(
+                            isClearingV8Cache = false,
+                            storageBreakdown = updatedStorage,
+                            userMessage = message,
+                        )
+                    },
+                    onFailure = { err ->
+                        current.copy(
+                            isClearingV8Cache = false,
+                            storageBreakdown = updatedStorage,
+                            userMessage = err.message ?: "Failed to clear V8 compile cache",
+                        )
+                    },
+                )
+            }
+        }
+    }
+
+    fun onClearDiskLogsClicked() {
+        if (_uiState.value.isClearingDiskLogs) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isClearingDiskLogs = true) }
+            val result = runtimeRepository.clearDiskLogs()
+            val updatedStorage = runtimeRepository.getStorageBreakdown()
+            _uiState.update { current ->
+                result.fold(
+                    onSuccess = { freedBytes ->
+                        val message = if (freedBytes <= 0L) {
+                            "Disk logs are already empty"
+                        } else {
+                            "Cleared disk logs (freed ${formatFreedBytes(freedBytes)})"
+                        }
+                        current.copy(
+                            isClearingDiskLogs = false,
+                            storageBreakdown = updatedStorage,
+                            userMessage = message,
+                        )
+                    },
+                    onFailure = { err ->
+                        current.copy(
+                            isClearingDiskLogs = false,
+                            storageBreakdown = updatedStorage,
+                            userMessage = err.message ?: "Failed to clear disk logs",
                         )
                     },
                 )

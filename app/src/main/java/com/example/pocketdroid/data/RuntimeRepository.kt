@@ -107,6 +107,32 @@ class RuntimeRepository(
         }
     }
 
+    suspend fun getStorageBreakdown(): StorageBreakdown = withContext(Dispatchers.IO) {
+        val dbDir = File(paths.rootfsDir, N8N_INNER_DIR_REL_PATH)
+        val dbBytes = N8N_DATABASE_FILES.sumOf { name ->
+            measureRegularFileBytesNoFollow(File(dbDir, name))
+        }
+        StorageBreakdown(
+            n8nDatabaseBytes = dbBytes,
+            binaryCacheBytes = measureDirectoryBytesNoFollow(File(paths.rootfsDir, N8N_BINARY_DATA_REL_PATH)),
+            v8CompileCacheBytes = measureDirectoryBytesNoFollow(File(paths.rootfsDir, N8N_V8_CACHE_REL_PATH)),
+            appLogsBytes = measureDirectoryBytesNoFollow(File(appContext.filesDir, APP_LOGS_DIR_NAME)),
+        )
+    }
+
+    suspend fun clearV8CompileCache(): Result<Long> = withContext(Dispatchers.IO) {
+        runCatching {
+            clearRegularFilesNoFollow(File(paths.rootfsDir, N8N_V8_CACHE_REL_PATH))
+        }
+    }
+
+    suspend fun clearDiskLogs(): Result<Long> = withContext(Dispatchers.IO) {
+        runCatching {
+            LogStore.flushFileLogger()
+            clearRegularFilesNoFollow(File(appContext.filesDir, APP_LOGS_DIR_NAME))
+        }
+    }
+
     private fun resolveN8nBackupSpec(): AppBackupSpec {
         return ModuleRegistry.findById(N8nModule.MODULE_ID)?.backupSpec ?: AppBackupSpec(
             moduleId = N8nModule.MODULE_ID,
@@ -665,7 +691,15 @@ class RuntimeRepository(
     companion object {
         private const val TAG = "Backup"
         private const val N8N_DATA_REL_PATH = "root/.n8n"
+        private const val N8N_INNER_DIR_REL_PATH = "root/.n8n/.n8n"
         private const val N8N_BINARY_DATA_REL_PATH = "root/.n8n/binaryData"
+        private const val N8N_V8_CACHE_REL_PATH = "root/.n8n/.cache/v8-compile-cache"
+        private const val APP_LOGS_DIR_NAME = "logs"
+        private val N8N_DATABASE_FILES = listOf(
+            "database.sqlite",
+            "database.sqlite-wal",
+            "database.sqlite-shm",
+        )
         private const val N8N_FILES_REL_PATH = "root/.n8n-files"
         private const val N8N_PRE_RESTORE_BAK_REL_PATH = "root/.n8n.pre-restore-bak"
         private const val N8N_FILES_PRE_RESTORE_BAK_REL_PATH = "root/.n8n-files.pre-restore-bak"
@@ -694,6 +728,25 @@ class RuntimeRepository(
             } catch (_: Throwable) {
                 !java.nio.file.Files.isSymbolicLink(file.toPath()) && file.isDirectory
             }
+        }
+
+        internal fun measureRegularFileBytesNoFollow(file: File): Long {
+            if (!isRegularFileNoFollow(file)) return 0L
+            return file.length().coerceAtLeast(0L)
+        }
+
+        internal fun measureDirectoryBytesNoFollow(dir: File): Long {
+            if (!isDirectoryNoFollow(dir)) return 0L
+            var total = 0L
+            val children = dir.listFiles() ?: return 0L
+            for (child in children) {
+                when {
+                    isDirectoryNoFollow(child) -> total += measureDirectoryBytesNoFollow(child)
+                    isRegularFileNoFollow(child) -> total += child.length().coerceAtLeast(0L)
+                    // Symlinks and special files are deliberately skipped without following.
+                }
+            }
+            return total
         }
 
         internal fun clearRegularFilesNoFollow(dir: File): Long {
@@ -749,6 +802,13 @@ class RuntimeRepository(
         }
     }
 }
+
+data class StorageBreakdown(
+    val n8nDatabaseBytes: Long = 0L,
+    val binaryCacheBytes: Long = 0L,
+    val v8CompileCacheBytes: Long = 0L,
+    val appLogsBytes: Long = 0L,
+)
 
 data class RuntimePathsInfo(
     val nativeLibDir: String,
