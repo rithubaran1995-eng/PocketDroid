@@ -15,6 +15,7 @@ data class AppSettings(
     val onlyWhileCharging: Boolean,
     val nodeMaxOldSpaceMb: Int = DeviceRamTuner.AUTO_VALUE,
     val n8nConcurrencyLimit: Int = DeviceRamTuner.AUTO_VALUE,
+    val n8nExecutionTimeoutSec: Int = N8nModule.DEFAULT_EXECUTION_TIMEOUT_SEC,
     val detectedTotalRamMb: Long = DeviceRamTuner.DEFAULT_FALLBACK_RAM_MB,
     val detectedTotalRamGb: Long = DeviceRamTuner.formatRamGb(detectedTotalRamMb),
     val effectiveNodeHeapMb: Int = DeviceRamTuner.resolveNodeHeapMb(nodeMaxOldSpaceMb, detectedTotalRamMb),
@@ -79,6 +80,11 @@ class SettingsRepository(
                 N8nModule.MAX_CONCURRENCY_LIMIT,
             )
         }
+        _settings.value = readCurrentSettings()
+    }
+
+    suspend fun setN8nExecutionTimeoutSec(timeoutSec: Int) = withContext(Dispatchers.IO) {
+        preferences.n8nExecutionTimeoutSec = timeoutSec.coerceAtLeast(0)
         _settings.value = readCurrentSettings()
     }
 
@@ -214,6 +220,7 @@ class SettingsRepository(
         onlyWhileCharging = preferences.onlyWhileCharging,
         nodeMaxOldSpaceMb = preferences.nodeMaxOldSpaceMb,
         n8nConcurrencyLimit = preferences.n8nConcurrencyLimit,
+        n8nExecutionTimeoutSec = preferences.n8nExecutionTimeoutSec,
         detectedTotalRamMb = detectedTotalRamMb,
         detectedTotalRamGb = DeviceRamTuner.formatRamGb(detectedTotalRamMb),
         effectiveNodeHeapMb = DeviceRamTuner.resolveNodeHeapMb(preferences.nodeMaxOldSpaceMb, detectedTotalRamMb),

@@ -65,6 +65,13 @@ class AppPreferences internal constructor(
             putInt(KEY_N8N_CONCURRENCY_LIMIT, normalized)
         }
 
+    var n8nExecutionTimeoutSec: Int
+        get() = prefs.getInt(KEY_N8N_EXECUTION_TIMEOUT_SEC, N8nModule.DEFAULT_EXECUTION_TIMEOUT_SEC)
+            .coerceAtLeast(0)
+        set(value) = prefs.edit {
+            putInt(KEY_N8N_EXECUTION_TIMEOUT_SEC, value.coerceAtLeast(0))
+        }
+
     var allowLanAccess: Boolean
         get() = prefs.getBoolean(KEY_ALLOW_LAN_ACCESS, true)
         set(value) = prefs.edit { putBoolean(KEY_ALLOW_LAN_ACCESS, value) }
@@ -212,6 +219,7 @@ class AppPreferences internal constructor(
         private const val KEY_ONLY_WHILE_CHARGING = "only_while_charging"
         private const val KEY_NODE_MAX_OLD_SPACE_MB = "node_max_old_space_mb"
         private const val KEY_N8N_CONCURRENCY_LIMIT = "n8n_concurrency_limit"
+        private const val KEY_N8N_EXECUTION_TIMEOUT_SEC = "n8n_execution_timeout_sec"
         private const val KEY_ALLOW_LAN_ACCESS = "allow_lan_access"
         private const val KEY_WEBHOOK_BASE_URL = "webhook_base_url"
         private const val KEY_CLOUDFLARED_TOKEN = "cloudflared_token"

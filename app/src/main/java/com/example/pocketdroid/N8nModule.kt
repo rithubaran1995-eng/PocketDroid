@@ -273,16 +273,19 @@ class N8nModule : Module {
                 configuredValue = prefs.n8nConcurrencyLimit,
                 totalRamMb = totalRamMb,
             )
+            val effectiveTimeoutSec = prefs.n8nExecutionTimeoutSec.coerceAtLeast(0)
             val env = buildStartEnvironment(
                 port = port,
                 maxOldSpaceMb = effectiveHeapMb,
                 allowLanAccess = prefs.allowLanAccess,
                 webhookBaseUrl = prefs.webhookBaseUrl,
                 concurrencyLimit = effectiveConcurrency,
+                executionTimeoutSec = effectiveTimeoutSec,
             )
+            val timeoutLabel = if (effectiveTimeoutSec == 0) "off" else "${effectiveTimeoutSec}s"
             LogStore.append(
                 TAG,
-                "Starting n8n on port $port (heap=${effectiveHeapMb}MB, concurrency=$effectiveConcurrency)",
+                "Starting n8n on port $port (heap=${effectiveHeapMb}MB, concurrency=$effectiveConcurrency, timeout=$timeoutLabel)",
                 LogStore.Level.INFO,
             )
             val process = proot.spawn(
@@ -406,6 +409,7 @@ class N8nModule : Module {
         const val DEFAULT_CONCURRENCY_LIMIT = 4
         const val MIN_CONCURRENCY_LIMIT = 1
         const val MAX_CONCURRENCY_LIMIT = 10
+        const val DEFAULT_EXECUTION_TIMEOUT_SEC = 1800
         const val FALLBACK_ALPINE_MIRROR_BASE =
             "https://ftp.halifax.rwth-aachen.de/alpine/${AlpineInstaller.DEFAULT_ALPINE_BRANCH}"
         val ALPINE_MIRROR_CANDIDATES: List<String> = listOf(
@@ -418,7 +422,7 @@ class N8nModule : Module {
         internal const val INSTALL_N8N_COMMAND =
             "npm install -g n8n@$N8N_VERSION --omit=dev --prefer-offline --no-audit --no-fund --maxsockets=8 --loglevel=http --fetch-retries=5 --fetch-retry-mintimeout=3000 --fetch-retry-maxtimeout=20000 && npm cache clean --force"
         internal const val START_COMMAND =
-            "mkdir -p /root/.n8n /root/.n8n-files $BINARY_DATA_DIR $NODE_COMPILE_CACHE_DIR && ([ -f /root/.n8n/.n8n/config ] && chmod 600 /root/.n8n/.n8n/config || true) && exec n8n start"
+            "mkdir -p /root/.n8n /root/.n8n-files $BINARY_DATA_DIR $NODE_COMPILE_CACHE_DIR && (find $BINARY_DATA_DIR -type f -mmin +1440 -delete 2>/dev/null || true) && ([ -f /root/.n8n/.n8n/config ] && chmod 600 /root/.n8n/.n8n/config || true) && exec n8n start"
 
         internal fun buildNodeOptions(maxOldSpaceMb: Int): String =
             "--max-old-space-size=${maxOldSpaceMb.coerceAtLeast(256)} --dns-result-order=ipv4first --no-network-family-autoselection"
@@ -580,9 +584,11 @@ class N8nModule : Module {
             webhookBaseUrl: String = "",
             timeZoneId: String = java.util.TimeZone.getDefault().id,
             concurrencyLimit: Int = DEFAULT_CONCURRENCY_LIMIT,
+            executionTimeoutSec: Int = DEFAULT_EXECUTION_TIMEOUT_SEC,
         ): Map<String, String> = buildMap {
             val effectiveTimeZone = timeZoneId.trim().ifEmpty { "UTC" }
             val effectiveConcurrency = concurrencyLimit.coerceIn(MIN_CONCURRENCY_LIMIT, MAX_CONCURRENCY_LIMIT)
+            val effectiveTimeoutSec = executionTimeoutSec.coerceAtLeast(0)
             val trimmedWebhookUrl = webhookBaseUrl.trim()
             val hasValidWebhookUrl = trimmedWebhookUrl.isNotEmpty() &&
                 com.example.pocketdroid.data.LocalNetworkAddressMonitor.isValidWebhookAddress(trimmedWebhookUrl)
@@ -598,6 +604,10 @@ class N8nModule : Module {
             put("N8N_BINARY_DATA_STORAGE_PATH", BINARY_DATA_DIR)
             put("N8N_PAYLOAD_SIZE_MAX", "64")
             put("N8N_CONCURRENCY_PRODUCTION_LIMIT", effectiveConcurrency.toString())
+            if (effectiveTimeoutSec > 0) {
+                put("EXECUTIONS_TIMEOUT", effectiveTimeoutSec.toString())
+                put("EXECUTIONS_TIMEOUT_MAX", (effectiveTimeoutSec.toLong() * 2L).toString())
+            }
             put("GENERIC_TIMEZONE", effectiveTimeZone)
             put("TZ", effectiveTimeZone)
             put("N8N_SECURE_COOKIE", if (useSecureCookie) "true" else "false")

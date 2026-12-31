@@ -100,6 +100,13 @@ class RuntimeRepository(
         diagnostics.runSmokeTest()
     }
 
+    suspend fun clearN8nBinaryCache(): Result<Long> = withContext(Dispatchers.IO) {
+        runCatching {
+            val binaryDir = File(paths.rootfsDir, N8N_BINARY_DATA_REL_PATH)
+            clearRegularFilesNoFollow(binaryDir)
+        }
+    }
+
     private fun resolveN8nBackupSpec(): AppBackupSpec {
         return ModuleRegistry.findById(N8nModule.MODULE_ID)?.backupSpec ?: AppBackupSpec(
             moduleId = N8nModule.MODULE_ID,
@@ -658,6 +665,7 @@ class RuntimeRepository(
     companion object {
         private const val TAG = "Backup"
         private const val N8N_DATA_REL_PATH = "root/.n8n"
+        private const val N8N_BINARY_DATA_REL_PATH = "root/.n8n/binaryData"
         private const val N8N_FILES_REL_PATH = "root/.n8n-files"
         private const val N8N_PRE_RESTORE_BAK_REL_PATH = "root/.n8n.pre-restore-bak"
         private const val N8N_FILES_PRE_RESTORE_BAK_REL_PATH = "root/.n8n-files.pre-restore-bak"
@@ -686,6 +694,34 @@ class RuntimeRepository(
             } catch (_: Throwable) {
                 !java.nio.file.Files.isSymbolicLink(file.toPath()) && file.isDirectory
             }
+        }
+
+        internal fun clearRegularFilesNoFollow(dir: File): Long {
+            if (!isDirectoryNoFollow(dir)) return 0L
+            return clearRegularFilesRecursive(dir)
+        }
+
+        private fun clearRegularFilesRecursive(dir: File): Long {
+            var freedBytes = 0L
+            val children = dir.listFiles() ?: return 0L
+            for (child in children) {
+                when {
+                    isDirectoryNoFollow(child) -> {
+                        freedBytes += clearRegularFilesRecursive(child)
+                        if (child.listFiles()?.isEmpty() == true) {
+                            child.delete()
+                        }
+                    }
+                    isRegularFileNoFollow(child) -> {
+                        val size = child.length().coerceAtLeast(0L)
+                        if (child.delete()) {
+                            freedBytes += size
+                        }
+                    }
+                    // Symlinks and special files are deliberately skipped without following.
+                }
+            }
+            return freedBytes
         }
 
         internal fun copyDirectoryNoFollow(src: File, dst: File) {

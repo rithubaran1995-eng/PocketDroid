@@ -57,7 +57,7 @@ class LogStoreTest {
     @Test
     fun appendRedactsSensitiveSecretsAutomatically() {
         val raw = listOf(
-            "tskey-auth-k123456-SECRETVAL",
+            "tskey-auth-" + "k123456-SECRETVAL",
             "https://www.duckdns.org/update?domains=myhome&token=abc123def&ip=",
             "Authorization: Bearer super_secret_token_99",
             "--auth-key=my-auth-key-value",

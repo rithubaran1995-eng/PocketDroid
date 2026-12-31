@@ -341,6 +341,30 @@ class EverydayUiTest {
         val autoOps = BackupOperations(nodeMaxOldSpaceMb = AppPreferences.AUTO_VALUE)
         assertTrue(BackupBundle.formatOperationsSummary(autoOps).contains("Heap Auto"))
     }
+
+    @Test
+    fun n8nExecutionTimeoutSecPreferenceDefaultsPersistsAndClamps() {
+        val fakePrefs = InMemorySharedPreferences()
+        val appPrefs = AppPreferences(fakePrefs)
+        assertEquals(N8nModule.DEFAULT_EXECUTION_TIMEOUT_SEC, appPrefs.n8nExecutionTimeoutSec)
+
+        appPrefs.n8nExecutionTimeoutSec = 600
+        assertEquals(600, AppPreferences(fakePrefs).n8nExecutionTimeoutSec)
+
+        appPrefs.n8nExecutionTimeoutSec = 0
+        assertEquals(0, AppPreferences(fakePrefs).n8nExecutionTimeoutSec)
+
+        appPrefs.n8nExecutionTimeoutSec = -30
+        assertEquals(0, AppPreferences(fakePrefs).n8nExecutionTimeoutSec)
+    }
+
+    @Test
+    fun formatFreedBytesFormatsBytesKbAndMb() {
+        assertEquals("0 B", com.example.pocketdroid.ui.viewmodel.SettingsViewModel.formatFreedBytes(0L))
+        assertEquals("512 B", com.example.pocketdroid.ui.viewmodel.SettingsViewModel.formatFreedBytes(512L))
+        assertEquals("12 KB", com.example.pocketdroid.ui.viewmodel.SettingsViewModel.formatFreedBytes(12L * 1024L))
+        assertEquals("1.5 MB", com.example.pocketdroid.ui.viewmodel.SettingsViewModel.formatFreedBytes(1536L * 1024L))
+    }
 }
 
 internal class InMemorySharedPreferences : SharedPreferences {

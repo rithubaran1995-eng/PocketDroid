@@ -321,4 +321,38 @@ class RootfsFileManagerTest {
         n8nRunning = false
         assertTrue(manager.delete("/root").isSuccess)
     }
+
+    @Test
+    fun clearRegularFilesNoFollowDeletesNestedFilesAndSkipsSymlinks() {
+        val tempRoot = java.nio.file.Files.createTempDirectory("pd-bincache-test").toFile()
+        try {
+            val missingDir = File(tempRoot, "does-not-exist")
+            assertEquals(0L, com.example.pocketdroid.data.RuntimeRepository.clearRegularFilesNoFollow(missingDir))
+
+            val binaryDir = File(tempRoot, "binaryData").apply { mkdirs() }
+            val nestedDir = File(binaryDir, "workflows/1/executions/9").apply { mkdirs() }
+            val f1 = File(binaryDir, "top.bin").apply { writeBytes(ByteArray(120) { 1 }) }
+            val f2 = File(nestedDir, "nested.bin").apply { writeBytes(ByteArray(380) { 2 }) }
+            val outsideTarget = File(tempRoot, "keep.txt").apply { writeText("do-not-delete") }
+
+            val symlink = File(binaryDir, "outside-link.txt")
+            val symlinkCreated = runCatching {
+                java.nio.file.Files.createSymbolicLink(symlink.toPath(), outsideTarget.toPath())
+                true
+            }.getOrDefault(false)
+
+            val freed = com.example.pocketdroid.data.RuntimeRepository.clearRegularFilesNoFollow(binaryDir)
+            assertEquals(500L, freed)
+            assertFalse(f1.exists())
+            assertFalse(f2.exists())
+            assertTrue(binaryDir.isDirectory)
+            assertFalse(nestedDir.exists())
+            assertTrue(outsideTarget.exists())
+            if (symlinkCreated) {
+                assertTrue(java.nio.file.Files.isSymbolicLink(symlink.toPath()))
+            }
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
 }

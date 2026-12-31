@@ -381,4 +381,33 @@ class N8nModuleTest {
         )
         assertEquals("6", manualEnv["N8N_CONCURRENCY_PRODUCTION_LIMIT"])
     }
+
+    @Test
+    fun buildStartEnvironmentSetsExecutionTimeoutAndPrunesBinaryData() {
+        val defaults = N8nModule.buildStartEnvironment(port = 5678)
+        assertEquals("1800", defaults["EXECUTIONS_TIMEOUT"])
+        assertEquals("3600", defaults["EXECUTIONS_TIMEOUT_MAX"])
+
+        val custom = N8nModule.buildStartEnvironment(port = 5678, executionTimeoutSec = 600)
+        assertEquals("600", custom["EXECUTIONS_TIMEOUT"])
+        assertEquals("1200", custom["EXECUTIONS_TIMEOUT_MAX"])
+
+        val disabled = N8nModule.buildStartEnvironment(port = 5678, executionTimeoutSec = 0)
+        assertFalse(disabled.containsKey("EXECUTIONS_TIMEOUT"))
+        assertFalse(disabled.containsKey("EXECUTIONS_TIMEOUT_MAX"))
+
+        val clampedNegative = N8nModule.buildStartEnvironment(port = 5678, executionTimeoutSec = -120)
+        assertFalse(clampedNegative.containsKey("EXECUTIONS_TIMEOUT"))
+        assertFalse(clampedNegative.containsKey("EXECUTIONS_TIMEOUT_MAX"))
+
+        val hugeNoOverflow = N8nModule.buildStartEnvironment(port = 5678, executionTimeoutSec = Int.MAX_VALUE)
+        assertEquals(Int.MAX_VALUE.toString(), hugeNoOverflow["EXECUTIONS_TIMEOUT"])
+        assertEquals((Int.MAX_VALUE.toLong() * 2L).toString(), hugeNoOverflow["EXECUTIONS_TIMEOUT_MAX"])
+
+        assertTrue(
+            N8nModule.START_COMMAND.contains(
+                "(find ${N8nModule.BINARY_DATA_DIR} -type f -mmin +1440 -delete 2>/dev/null || true)",
+            ),
+        )
+    }
 }

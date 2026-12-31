@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.BatterySaver
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.FileUpload
@@ -177,6 +178,8 @@ fun SettingsRoute(
         onRestartN8n = viewModel::onRestartN8n,
         onNodeHeapChanged = viewModel::onNodeHeapChanged,
         onN8nConcurrencyChanged = viewModel::onN8nConcurrencyChanged,
+        onN8nExecutionTimeoutChanged = viewModel::onN8nExecutionTimeoutChanged,
+        onClearBinaryCache = viewModel::onClearBinaryCacheClicked,
         onBackupN8nData = viewModel::onBackUpN8nDataClicked,
         onExportBackupToPhone = { exportBackupLauncher.launch(BackupBundle.buildBackupFileName()) },
         onImportBackup = {
@@ -212,6 +215,8 @@ fun SettingsContent(
     onCopyAdbCommand: () -> Unit,
     modifier: Modifier = Modifier,
     onN8nConcurrencyChanged: (Int) -> Unit = {},
+    onN8nExecutionTimeoutChanged: (Int) -> Unit = {},
+    onClearBinaryCache: () -> Unit = {},
     onLogsInMemoryOnlyChanged: (Boolean) -> Unit = {},
     onBackupScheduleChanged: (BackupSchedule) -> Unit = {},
     onChooseBackupFolder: () -> Unit = {},
@@ -807,6 +812,63 @@ fun SettingsContent(
                         }
                     }
                 }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                Text(
+                    text = "Execution timeout",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = when {
+                        uiState.n8nExecutionTimeoutSec == 0 && uiState.developerMode ->
+                            "Off • EXECUTIONS_TIMEOUT unset (unlimited). Stuck workflows may drain battery and RAM."
+                        uiState.n8nExecutionTimeoutSec == 0 ->
+                            "Off — stuck workflows will not be stopped automatically."
+                        uiState.developerMode ->
+                            "Stops stuck workflows after ${uiState.n8nExecutionTimeoutSec / 60} min • EXECUTIONS_TIMEOUT=${uiState.n8nExecutionTimeoutSec}, MAX=${uiState.n8nExecutionTimeoutSec.toLong() * 2L}."
+                        else ->
+                            "Stops stuck workflows after ${uiState.n8nExecutionTimeoutSec / 60} min to protect battery and RAM."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        SettingsViewModel.EXECUTION_TIMEOUT_OPTIONS_SEC.forEach { sec ->
+                            val chipLabel = if (sec == 0) "Off" else "${sec / 60}m"
+                            FilterChip(
+                                selected = uiState.n8nExecutionTimeoutSec == sec,
+                                onClick = { onN8nExecutionTimeoutChanged(sec) },
+                                label = { Text(text = chipLabel) },
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                Text(
+                    text = if (uiState.developerMode) {
+                        "Cached binary execution payloads in /root/.n8n/binaryData are auto-pruned after 24h on start. Workflows and /root/.n8n-files stay untouched."
+                    } else {
+                        "Temporary execution files are cleaned automatically after 24h on start. Your workflows and saved files stay untouched."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedActionButton(
+                    text = if (uiState.isClearingBinaryCache) "Clearing binary cache…" else "Clear binary cache",
+                    onClick = onClearBinaryCache,
+                    enabled = !uiState.isClearingBinaryCache,
+                    icon = Icons.Outlined.DeleteSweep,
+                    modifier = Modifier.fillMaxWidth(),
+                )
 
                 if (uiState.restartN8nNeeded) {
                     TonalActionButton(

@@ -32,9 +32,11 @@ data class SettingsUiState(
     val onlyWhileCharging: Boolean = false,
     val nodeMaxOldSpaceMb: Int = DeviceRamTuner.AUTO_VALUE,
     val n8nConcurrencyLimit: Int = DeviceRamTuner.AUTO_VALUE,
+    val n8nExecutionTimeoutSec: Int = N8nModule.DEFAULT_EXECUTION_TIMEOUT_SEC,
     val detectedTotalRamGb: Long = 4L,
     val effectiveNodeHeapMb: Int = 768,
     val effectiveConcurrencyLimit: Int = 2,
+    val isClearingBinaryCache: Boolean = false,
     val allowLanAccess: Boolean = true,
     val webhookBaseUrl: String = "",
     val webhookBaseUrlDraft: String = "",
@@ -112,6 +114,7 @@ class SettingsViewModel(
                         onlyWhileCharging = settings.onlyWhileCharging,
                         nodeMaxOldSpaceMb = settings.nodeMaxOldSpaceMb,
                         n8nConcurrencyLimit = settings.n8nConcurrencyLimit,
+                        n8nExecutionTimeoutSec = settings.n8nExecutionTimeoutSec,
                         detectedTotalRamGb = settings.detectedTotalRamGb,
                         effectiveNodeHeapMb = settings.effectiveNodeHeapMb,
                         effectiveConcurrencyLimit = settings.effectiveConcurrencyLimit,
@@ -474,6 +477,47 @@ class SettingsViewModel(
         }
     }
 
+    fun onN8nExecutionTimeoutChanged(timeoutSec: Int) {
+        viewModelScope.launch {
+            val normalized = timeoutSec.coerceAtLeast(0)
+            val changed = normalized != _uiState.value.n8nExecutionTimeoutSec
+            settingsRepository.setN8nExecutionTimeoutSec(normalized)
+            val n8nActive = changed && isN8nActive()
+            _uiState.update {
+                it.copy(restartN8nNeeded = it.restartN8nNeeded || n8nActive)
+            }
+        }
+    }
+
+    fun onClearBinaryCacheClicked() {
+        if (_uiState.value.isClearingBinaryCache) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isClearingBinaryCache = true) }
+            val result = runtimeRepository.clearN8nBinaryCache()
+            _uiState.update { current ->
+                result.fold(
+                    onSuccess = { freedBytes ->
+                        val message = if (freedBytes <= 0L) {
+                            "Binary cache is already empty"
+                        } else {
+                            "Cleared binary cache (freed ${formatFreedBytes(freedBytes)})"
+                        }
+                        current.copy(
+                            isClearingBinaryCache = false,
+                            userMessage = message,
+                        )
+                    },
+                    onFailure = { err ->
+                        current.copy(
+                            isClearingBinaryCache = false,
+                            userMessage = err.message ?: "Failed to clear binary cache",
+                        )
+                    },
+                )
+            }
+        }
+    }
+
     fun onBackUpN8nDataClicked() {
         if (_uiState.value.isBackingUp || _uiState.value.isImporting) return
         val folderUri = _uiState.value.backupFolderUri
@@ -645,5 +689,15 @@ class SettingsViewModel(
             "adb shell device_config put activity_manager max_phantom_processes 2147483647"
         val NODE_HEAP_OPTIONS_MB = listOf(DeviceRamTuner.AUTO_VALUE, 512, 768, 1024, 1536, 2048, 3072)
         val CONCURRENCY_OPTIONS = listOf(DeviceRamTuner.AUTO_VALUE, 2, 4, 6, 8)
+        val EXECUTION_TIMEOUT_OPTIONS_SEC = listOf(600, 1800, 3600, 0)
+
+        internal fun formatFreedBytes(bytes: Long): String {
+            val safeBytes = bytes.coerceAtLeast(0L)
+            return when {
+                safeBytes < 1024L -> "$safeBytes B"
+                safeBytes < 1024L * 1024L -> "${safeBytes / 1024L} KB"
+                else -> String.format(java.util.Locale.US, "%.1f MB", safeBytes / (1024.0 * 1024.0))
+            }
+        }
     }
 }
