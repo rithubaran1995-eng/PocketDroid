@@ -44,6 +44,9 @@ class RuntimePaths(context: Context) {
         prootShmDir.setWritable(true, true)
         prootShmDir.setExecutable(true, true)
         downloadsDir.mkdirs()
+        if (isRootfsInstalled()) {
+            XdgLayout.ensureDirs(rootfsDir)
+        }
     }
 
     /**

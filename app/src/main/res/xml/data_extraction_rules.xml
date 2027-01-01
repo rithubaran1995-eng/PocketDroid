@@ -3,6 +3,8 @@
     <cloud-backup>
         <exclude domain="sharedpref" path="pocketdroid_secrets.xml" />
         <exclude domain="file" path="alpine-rootfs" />
+        <exclude domain="file" path="alpine-rootfs/pocketdroid/cache" />
+        <exclude domain="file" path="alpine-rootfs/tmp" />
         <exclude domain="file" path="logs" />
         <exclude domain="file" path="pids" />
         <exclude domain="file" path="proot-tmp" />
@@ -11,6 +13,8 @@
     <device-transfer>
         <exclude domain="sharedpref" path="pocketdroid_secrets.xml" />
         <exclude domain="file" path="alpine-rootfs" />
+        <exclude domain="file" path="alpine-rootfs/pocketdroid/cache" />
+        <exclude domain="file" path="alpine-rootfs/tmp" />
         <exclude domain="file" path="logs" />
         <exclude domain="file" path="pids" />
         <exclude domain="file" path="proot-tmp" />

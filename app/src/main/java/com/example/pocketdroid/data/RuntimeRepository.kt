@@ -22,6 +22,7 @@ import com.example.pocketdroid.runtime.RuntimeBundleManifest
 import com.example.pocketdroid.runtime.RuntimePaths
 import com.example.pocketdroid.runtime.TarGzArchiver
 import com.example.pocketdroid.runtime.TarGzExtractor
+import com.example.pocketdroid.runtime.XdgLayout
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
@@ -102,27 +103,27 @@ class RuntimeRepository(
 
     suspend fun clearN8nBinaryCache(): Result<Long> = withContext(Dispatchers.IO) {
         runCatching {
-            val binaryDir = File(paths.rootfsDir, N8N_BINARY_DATA_REL_PATH)
+            val binaryDir = resolveN8nBinaryDataDir()
             clearRegularFilesNoFollow(binaryDir)
         }
     }
 
     suspend fun getStorageBreakdown(): StorageBreakdown = withContext(Dispatchers.IO) {
-        val dbDir = File(paths.rootfsDir, N8N_INNER_DIR_REL_PATH)
+        val dbDir = File(resolveN8nDataDir(), ".n8n")
         val dbBytes = N8N_DATABASE_FILES.sumOf { name ->
             measureRegularFileBytesNoFollow(File(dbDir, name))
         }
         StorageBreakdown(
             n8nDatabaseBytes = dbBytes,
-            binaryCacheBytes = measureDirectoryBytesNoFollow(File(paths.rootfsDir, N8N_BINARY_DATA_REL_PATH)),
-            v8CompileCacheBytes = measureDirectoryBytesNoFollow(File(paths.rootfsDir, N8N_V8_CACHE_REL_PATH)),
+            binaryCacheBytes = measureDirectoryBytesNoFollow(resolveN8nBinaryDataDir()),
+            v8CompileCacheBytes = measureDirectoryBytesNoFollow(resolveN8nV8CacheDir()),
             appLogsBytes = measureDirectoryBytesNoFollow(File(appContext.filesDir, APP_LOGS_DIR_NAME)),
         )
     }
 
     suspend fun clearV8CompileCache(): Result<Long> = withContext(Dispatchers.IO) {
         runCatching {
-            clearRegularFilesNoFollow(File(paths.rootfsDir, N8N_V8_CACHE_REL_PATH))
+            clearRegularFilesNoFollow(resolveN8nV8CacheDir())
         }
     }
 
@@ -133,12 +134,36 @@ class RuntimeRepository(
         }
     }
 
+    private fun resolveN8nDataDir(): File = XdgLayout.resolveExistingDir(
+        paths.rootfsDir,
+        XdgLayout.N8N_DATA_GUEST_DIR,
+        "/$N8N_DATA_REL_PATH",
+    )
+
+    private fun resolveWorkflowsDir(): File = XdgLayout.resolveExistingDir(
+        paths.rootfsDir,
+        XdgLayout.WORKFLOWS_GUEST_DIR,
+        "/$N8N_FILES_REL_PATH",
+    )
+
+    private fun resolveN8nBinaryDataDir(): File = XdgLayout.resolveExistingDir(
+        paths.rootfsDir,
+        XdgLayout.N8N_BINARY_DATA_GUEST_DIR,
+        "/$N8N_BINARY_DATA_REL_PATH",
+    )
+
+    private fun resolveN8nV8CacheDir(): File = XdgLayout.resolveExistingDir(
+        paths.rootfsDir,
+        XdgLayout.N8N_V8_CACHE_GUEST_DIR,
+        "/$N8N_V8_CACHE_REL_PATH",
+    )
+
     private fun resolveN8nBackupSpec(): AppBackupSpec {
         return ModuleRegistry.findById(N8nModule.MODULE_ID)?.backupSpec ?: AppBackupSpec(
             moduleId = N8nModule.MODULE_ID,
             displayName = "n8n",
-            includePaths = listOf("/root/.n8n", "/root/.n8n-files"),
-            excludeSubpaths = listOf("/root/.n8n/.cache"),
+            includePaths = listOf(XdgLayout.N8N_DATA_GUEST_DIR, XdgLayout.WORKFLOWS_GUEST_DIR),
+            excludeSubpaths = listOf("${XdgLayout.N8N_DATA_GUEST_DIR}/.cache"),
             backupFilePrefix = BackupBundle.BACKUP_PREFIX,
         )
     }
@@ -158,7 +183,11 @@ class RuntimeRepository(
                 continue
             }
             val relPath = normalized.removePrefix("/")
-            val hostDir = File(paths.rootfsDir, relPath)
+            val hostDir = when (normalized) {
+                XdgLayout.N8N_DATA_GUEST_DIR, "/root/.n8n" -> resolveN8nDataDir()
+                XdgLayout.WORKFLOWS_GUEST_DIR, "/root/.n8n-files" -> resolveWorkflowsDir()
+                else -> File(paths.rootfsDir, relPath)
+            }
             if (!hostDir.exists() || !hostDir.isDirectory) continue
 
             val excludes = spec.excludeSubpaths
@@ -169,11 +198,11 @@ class RuntimeRepository(
             excludes.add("backups")
 
             val prefix = when (normalized) {
-                "/root/.n8n" -> {
+                XdgLayout.N8N_DATA_GUEST_DIR, "/root/.n8n" -> {
                     hasN8nData = true
                     BackupBundle.DATA_ROOT_PREFIX
                 }
-                "/root/.n8n-files" -> {
+                XdgLayout.WORKFLOWS_GUEST_DIR, "/root/.n8n-files" -> {
                     hasWorkflowFiles = true
                     BackupBundle.WORKFLOW_FILES_ROOT_PREFIX
                 }
@@ -189,7 +218,7 @@ class RuntimeRepository(
         }
 
         if (!hasN8nData) {
-            throw IOException("n8n data folder not found at /root/.n8n")
+            throw IOException("n8n data folder not found at ${XdgLayout.N8N_DATA_GUEST_DIR} (or legacy /root/.n8n)")
         }
 
         val manifest = BackupManifest(
@@ -479,7 +508,8 @@ class RuntimeRepository(
     suspend fun applyPendingImport(): Result<RestoreSummary> = withContext(Dispatchers.IO) {
         val session = pendingImport
             ?: return@withContext Result.failure(IOException("No backup selected for restore"))
-        val stagingRoot = File(paths.rootfsDir, RESTORE_STAGING_REL_PATH)
+        val stagingParent = resolveN8nDataDir().parentFile ?: File(paths.rootfsDir, "root")
+        val stagingRoot = File(stagingParent, RESTORE_STAGING_DIR_NAME)
         try {
             if (!paths.isRootfsInstalled()) {
                 throw IOException("Set up your server on Home before restoring app data.")
@@ -499,13 +529,16 @@ class RuntimeRepository(
                 throw IOException("This backup does not contain valid n8n app data.")
             }
 
-            val liveDir = File(paths.rootfsDir, N8N_DATA_REL_PATH)
-            val backupDir = File(paths.rootfsDir, N8N_PRE_RESTORE_BAK_REL_PATH)
-            val parentRoot = liveDir.parentFile
-                ?: throw IOException("Alpine root directory unavailable: ${paths.rootfsDir.absolutePath}")
-            if (!parentRoot.exists() && !parentRoot.mkdirs()) {
-                throw IOException("Failed to create /root inside Alpine rootfs.")
+            val liveDir = resolveN8nDataDir()
+            if (java.nio.file.Files.isSymbolicLink(liveDir.toPath())) {
+                throw IOException("Refusing to swap backup over symlink: ${liveDir.absolutePath}")
             }
+            val parentRoot = liveDir.parentFile
+                ?: throw IOException("n8n data parent directory unavailable: ${paths.rootfsDir.absolutePath}")
+            if (!parentRoot.exists() && !parentRoot.mkdirs()) {
+                throw IOException("Failed to create n8n data parent directory inside Alpine rootfs.")
+            }
+            val backupDir = File(parentRoot, "${liveDir.name}.pre-restore-bak")
 
             if (stagingRoot.exists()) stagingRoot.deleteRecursively()
             TarGzExtractor.extract(
@@ -586,15 +619,19 @@ class RuntimeRepository(
                 runCatching { Os.chmod(liveConfig.absolutePath, 384) } // 0600
             }
 
-            // Restore /root/.n8n-files if present in the archive (only inside declared workspace).
+            // Restore /Workflows (or legacy /root/.n8n-files) if present in the archive.
             var restoredWorkflowFiles = false
             val wfRelPath = session.inspection.workflowFilesRootRelPath
             if (wfRelPath != null) {
                 val extractedWfDir = File(stagingRoot, wfRelPath)
                 if (extractedWfDir.isDirectory) {
-                    val liveWfDir = File(paths.rootfsDir, N8N_FILES_REL_PATH)
-                    val wfBackupDir = File(paths.rootfsDir, N8N_FILES_PRE_RESTORE_BAK_REL_PATH)
-                    val siblingWf = File(parentRoot, ".n8n-files-restore-ready")
+                    val liveWfDir = resolveWorkflowsDir()
+                    if (java.nio.file.Files.isSymbolicLink(liveWfDir.toPath())) {
+                        throw IOException("Refusing to swap workflows backup over symlink: ${liveWfDir.absolutePath}")
+                    }
+                    val wfParent = liveWfDir.parentFile ?: paths.rootfsDir
+                    val wfBackupDir = File(wfParent, ".${liveWfDir.name}.pre-restore-bak")
+                    val siblingWf = File(wfParent, ".${liveWfDir.name}-restore-ready")
                     if (siblingWf.exists()) siblingWf.deleteRecursively()
                     if (!extractedWfDir.renameTo(siblingWf)) {
                         copyDirectoryNoFollow(extractedWfDir, siblingWf)
@@ -691,7 +728,6 @@ class RuntimeRepository(
     companion object {
         private const val TAG = "Backup"
         private const val N8N_DATA_REL_PATH = "root/.n8n"
-        private const val N8N_INNER_DIR_REL_PATH = "root/.n8n/.n8n"
         private const val N8N_BINARY_DATA_REL_PATH = "root/.n8n/binaryData"
         private const val N8N_V8_CACHE_REL_PATH = "root/.n8n/.cache/v8-compile-cache"
         private const val APP_LOGS_DIR_NAME = "logs"
@@ -701,9 +737,7 @@ class RuntimeRepository(
             "database.sqlite-shm",
         )
         private const val N8N_FILES_REL_PATH = "root/.n8n-files"
-        private const val N8N_PRE_RESTORE_BAK_REL_PATH = "root/.n8n.pre-restore-bak"
-        private const val N8N_FILES_PRE_RESTORE_BAK_REL_PATH = "root/.n8n-files.pre-restore-bak"
-        private const val RESTORE_STAGING_REL_PATH = "root/.n8n-restore-staging"
+        private const val RESTORE_STAGING_DIR_NAME = ".n8n-restore-staging"
         private const val N8N_MARKER_FILE = ".pocketdroid_installed"
         private const val EXPORT_TEMP_FILE_NAME = "n8n-backup-export.tmp.tar.gz"
         private const val AUTO_EXPORT_TEMP_FILE_NAME = "n8n-backup-auto-export.tmp.tar.gz"

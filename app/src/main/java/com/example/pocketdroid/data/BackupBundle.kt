@@ -29,7 +29,7 @@ data class BackupOperations(
     val startOnBoot: Boolean = false,
     val onlyWhileCharging: Boolean = false,
     val nodeMaxOldSpaceMb: Int = 1024,
-    val allowLanAccess: Boolean = true,
+    val allowLanAccess: Boolean = false,
     val webhookBaseUrl: String = "",
     val developerMode: Boolean = false,
     val logsInMemoryOnly: Boolean = false,

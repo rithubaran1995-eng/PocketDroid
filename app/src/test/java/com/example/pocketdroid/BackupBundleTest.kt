@@ -218,8 +218,8 @@ class BackupBundleTest {
     fun n8nModuleDeclaresSelfContainedWorkspaceBackupSpec() {
         val spec = N8nModule().backupSpec
         assertEquals("n8n", spec.moduleId)
-        assertEquals(listOf("/root/.n8n", "/root/.n8n-files"), spec.includePaths)
-        assertEquals(listOf("/root/.n8n/.cache"), spec.excludeSubpaths)
+        assertEquals(listOf("/pocketdroid/data/n8n", "/Workflows"), spec.includePaths)
+        assertEquals(listOf("/pocketdroid/data/n8n/.cache"), spec.excludeSubpaths)
         assertEquals("n8n-backup-", spec.backupFilePrefix)
     }
 

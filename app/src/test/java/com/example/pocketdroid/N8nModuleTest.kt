@@ -11,25 +11,25 @@ class N8nModuleTest {
     fun buildStartEnvironmentSetsExpectedDefaultsAndClampsHeap() {
         val env = N8nModule.buildStartEnvironment(port = 5678, maxOldSpaceMb = 1024)
         assertEquals("5678", env["N8N_PORT"])
-        assertEquals("0.0.0.0", env["N8N_LISTEN_ADDRESS"])
+        assertEquals("127.0.0.1", env["N8N_LISTEN_ADDRESS"])
         assertFalse(env.containsKey("N8N_HOST"))
-        assertEquals("/root/.n8n", env["N8N_USER_FOLDER"])
-        assertEquals("/root/.n8n-files", env["N8N_RESTRICT_FILE_ACCESS_TO"])
+        assertEquals("/pocketdroid/data/n8n", env["N8N_USER_FOLDER"])
+        assertEquals("/Workflows", env["N8N_RESTRICT_FILE_ACCESS_TO"])
         assertEquals("filesystem", env["N8N_DEFAULT_BINARY_DATA_MODE"])
-        assertEquals("/root/.n8n/binaryData", env["N8N_BINARY_DATA_STORAGE_PATH"])
+        assertEquals("/pocketdroid/data/n8n/binaryData", env["N8N_BINARY_DATA_STORAGE_PATH"])
         assertEquals("64", env["N8N_PAYLOAD_SIZE_MAX"])
         assertEquals("4", env["N8N_CONCURRENCY_PRODUCTION_LIMIT"])
-        assertTrue(N8nModule.START_COMMAND.contains("/root/.n8n-files"))
-        assertTrue(N8nModule.START_COMMAND.contains("/root/.n8n/binaryData"))
-        assertTrue(N8nModule.START_COMMAND.contains("/root/.n8n/.cache/v8-compile-cache"))
-        assertTrue(N8nModule.START_COMMAND.contains("chmod 600 /root/.n8n/.n8n/config"))
+        assertTrue(N8nModule.START_COMMAND.contains("/Workflows"))
+        assertTrue(N8nModule.START_COMMAND.contains("/pocketdroid/data/n8n/binaryData"))
+        assertTrue(N8nModule.START_COMMAND.contains("/pocketdroid/cache/v8-compile-cache"))
+        assertTrue(N8nModule.START_COMMAND.contains("chmod 600 /pocketdroid/data/n8n/.n8n/config"))
         assertEquals("false", env["N8N_SECURE_COOKIE"])
         assertEquals("true", env["N8N_SKIP_AUTH_ON_OAUTH_CALLBACK"])
         assertEquals(
             "--max-old-space-size=1024 --dns-result-order=ipv4first --no-network-family-autoselection",
             env["NODE_OPTIONS"],
         )
-        assertEquals("/root/.n8n/.cache/v8-compile-cache", env["NODE_COMPILE_CACHE"])
+        assertEquals("/pocketdroid/cache/v8-compile-cache", env["NODE_COMPILE_CACHE"])
         assertEquals("4", env["DB_SQLITE_POOL_SIZE"])
         assertEquals("false", env["DB_SQLITE_VACUUM_ON_STARTUP"])
         assertEquals("false", env["N8N_PYTHON_ENABLED"])
@@ -412,5 +412,28 @@ class N8nModuleTest {
                 "(find ${N8nModule.BINARY_DATA_DIR} -type f -mmin +1440 -delete 2>/dev/null || true)",
             ),
         )
+    }
+
+    @Test
+    fun workflowImportExportCommandsValidateFileNameAndTargetWorkflowsDir() {
+        assertEquals("weather_v1.json", N8nModule.sanitizeWorkflowExportFileName("weather_v1.json"))
+        assertEquals(null, N8nModule.sanitizeWorkflowExportFileName("../escape.json"))
+        assertEquals(null, N8nModule.sanitizeWorkflowExportFileName(".hidden.json"))
+        assertEquals(null, N8nModule.sanitizeWorkflowExportFileName("sub/flow.json"))
+        assertEquals(null, N8nModule.sanitizeWorkflowExportFileName("notes.txt"))
+
+        val exportCmd = N8nModule.buildExportWorkflowsCommand("all-flows.json")
+        assertTrue(exportCmd.contains("n8n export:workflow --all --output=/Workflows/all-flows.json"))
+
+        val importCmd = N8nModule.buildImportWorkflowsCommand("all-flows.json")
+        assertTrue(importCmd.contains("n8n import:workflow --input=/Workflows/all-flows.json"))
+    }
+
+    @Test
+    fun isFatalStartErrorTreatsPortBindConflictsAsNonRetryable() {
+        assertTrue(N8nModule.isFatalStartError("listen EADDRINUSE: address already in use 0.0.0.0:5678"))
+        assertTrue(N8nModule.isFatalStartError("java.net.BindException: Address already in use"))
+        assertTrue(N8nModule.isFatalStartError("Alpine rootfs is not installed"))
+        assertFalse(N8nModule.isFatalStartError("transient timeout"))
     }
 }

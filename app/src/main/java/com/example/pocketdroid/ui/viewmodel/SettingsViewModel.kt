@@ -42,7 +42,7 @@ data class SettingsUiState(
     val isClearingBinaryCache: Boolean = false,
     val isClearingV8Cache: Boolean = false,
     val isClearingDiskLogs: Boolean = false,
-    val allowLanAccess: Boolean = true,
+    val allowLanAccess: Boolean = false,
     val webhookBaseUrl: String = "",
     val webhookBaseUrlDraft: String = "",
     val webhookBaseUrlError: String? = null,

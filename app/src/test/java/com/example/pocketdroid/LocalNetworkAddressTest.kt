@@ -2,6 +2,7 @@ package com.example.pocketdroid
 
 import com.example.pocketdroid.data.LocalNetworkAddressMonitor
 import com.example.pocketdroid.data.NetworkAddressType
+import com.example.pocketdroid.ui.components.validateQrPayload
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -87,9 +88,26 @@ class LocalNetworkAddressTest {
     }
 
     @Test
-    fun buildLocalUrlFormatsHttpIpPort() {
+    fun buildLocalUrlFormatsHttpIpPortAndRejectsInvalidInputs() {
         assertEquals("http://192.168.43.1:5678", LocalNetworkAddressMonitor.buildLocalUrl("192.168.43.1", 5678))
         assertEquals("http://10.0.0.2:5680", LocalNetworkAddressMonitor.buildLocalUrl(" 10.0.0.2 ", 5680))
+        assertEquals("http://127.0.0.1:5678", LocalNetworkAddressMonitor.buildLocalUrl("127.0.0.1", 5678))
+        assertEquals("", LocalNetworkAddressMonitor.buildLocalUrl("not-an-ip", 5678))
+        assertEquals("", LocalNetworkAddressMonitor.buildLocalUrl("192.168.43.1", 0))
+        assertEquals("", LocalNetworkAddressMonitor.buildLocalUrl("192.168.43.1", 70000))
+        assertEquals("", LocalNetworkAddressMonitor.buildLocalUrl("0.0.0.0", 5678))
+    }
+
+    @Test
+    fun validateQrPayloadRejectsEmptyMalformedSchemeAndZeroSize() {
+        assertNull(validateQrPayload("http://192.168.43.1:5678", 320))
+        assertNull(validateQrPayload("https://example.com", 320))
+        assertNotNull(validateQrPayload("", 320))
+        assertNotNull(validateQrPayload("   ", 320))
+        assertNotNull(validateQrPayload("http://192.168.43.1:5678", 0))
+        assertNotNull(validateQrPayload("ftp://192.168.43.1:5678", 320))
+        assertNotNull(validateQrPayload("not a uri", 320))
+        assertNotNull(validateQrPayload("http:///no-host", 320))
     }
 
     @Test

@@ -221,6 +221,7 @@ fun PocketDroidAppUi(
                     onNavigateToModules = { navigateTo(ModulesRoute) },
                     onOpenWorkflowFiles = openWorkflowFiles,
                     onOpenTaskManager = { pushRoute(TaskManagerRoute) },
+                    onOpenSettings = { navigateTo(SettingsRoute) },
                     onOpenCli = { navigateTo(CliRoute) },
                     onOpenLogs = {
                         if (developerMode) navigateTo(LogsRoute) else pushRoute(LogsRoute)
@@ -277,6 +278,7 @@ fun PocketDroidAppUi(
                             onNavigateToModules = { navigateTo(ModulesRoute) },
                             onOpenWorkflowFiles = openWorkflowFiles,
                             onOpenTaskManager = { pushRoute(TaskManagerRoute) },
+                            onOpenSettings = { navigateTo(SettingsRoute) },
                             onOpenCli = { navigateTo(CliRoute) },
                             onOpenLogs = {
                                 if (developerMode) navigateTo(LogsRoute) else pushRoute(LogsRoute)
@@ -334,6 +336,7 @@ fun PocketDroidAppUi(
                         onNavigateToModules = { navigateTo(ModulesRoute) },
                         onOpenWorkflowFiles = openWorkflowFiles,
                         onOpenTaskManager = { pushRoute(TaskManagerRoute) },
+                        onOpenSettings = { navigateTo(SettingsRoute) },
                         onOpenCli = { navigateTo(CliRoute) },
                         onOpenLogs = {
                             if (developerMode) navigateTo(LogsRoute) else pushRoute(LogsRoute)
@@ -367,6 +370,7 @@ private fun PocketDroidNavHost(
     onNavigateToModules: () -> Unit,
     onOpenWorkflowFiles: () -> Unit,
     onOpenTaskManager: () -> Unit,
+    onOpenSettings: () -> Unit,
     onOpenCli: () -> Unit,
     onOpenLogs: () -> Unit,
     onVerifyLinuxEngine: () -> Unit,
@@ -391,6 +395,7 @@ private fun PocketDroidNavHost(
                         onOpenModules = onNavigateToModules,
                         onOpenWorkflowFiles = onOpenWorkflowFiles,
                         onOpenTaskManager = onOpenTaskManager,
+                        onOpenSettings = onOpenSettings,
                         modifier = Modifier.weight(1f),
                     )
                     LogsRoute(
@@ -407,6 +412,7 @@ private fun PocketDroidNavHost(
                     onOpenModules = onNavigateToModules,
                     onOpenWorkflowFiles = onOpenWorkflowFiles,
                     onOpenTaskManager = onOpenTaskManager,
+                    onOpenSettings = onOpenSettings,
                 )
             }
         }

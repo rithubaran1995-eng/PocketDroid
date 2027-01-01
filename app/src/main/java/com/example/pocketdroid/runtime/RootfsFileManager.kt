@@ -516,7 +516,10 @@ class RootfsFileManager(
         if (isN8nRunning() &&
             (isProtectedLiveN8nPath(normalizedAlpinePath) ||
                 normalizedAlpinePath == "/root" ||
-                "/root/.n8n".startsWith("$normalizedAlpinePath/"))
+                normalizedAlpinePath == XdgLayout.POCKETDROID_GUEST_DIR ||
+                normalizedAlpinePath == XdgLayout.XDG_DATA_HOME ||
+                "/root/.n8n".startsWith("$normalizedAlpinePath/") ||
+                XdgLayout.N8N_DATA_GUEST_DIR.startsWith("$normalizedAlpinePath/"))
         ) {
             throw IOException(ACTIVE_N8N_WRITE_ERROR)
         }
@@ -567,7 +570,17 @@ class RootfsFileManager(
                 normalized == "/root/.n8n/config" ||
                 normalized == "/root/.n8n/database.sqlite" ||
                 normalized.startsWith("/root/.n8n/database.sqlite-") ||
-                normalized.startsWith("/root/.n8n/database.sqlite.")
+                normalized.startsWith("/root/.n8n/database.sqlite.") ||
+                normalized == XdgLayout.N8N_DATA_GUEST_DIR ||
+                normalized == "${XdgLayout.N8N_DATA_GUEST_DIR}/.n8n" ||
+                normalized == "${XdgLayout.N8N_DATA_GUEST_DIR}/.n8n/config" ||
+                normalized == "${XdgLayout.N8N_DATA_GUEST_DIR}/.n8n/database.sqlite" ||
+                normalized.startsWith("${XdgLayout.N8N_DATA_GUEST_DIR}/.n8n/database.sqlite-") ||
+                normalized.startsWith("${XdgLayout.N8N_DATA_GUEST_DIR}/.n8n/database.sqlite.") ||
+                normalized == "${XdgLayout.N8N_DATA_GUEST_DIR}/config" ||
+                normalized == "${XdgLayout.N8N_DATA_GUEST_DIR}/database.sqlite" ||
+                normalized.startsWith("${XdgLayout.N8N_DATA_GUEST_DIR}/database.sqlite-") ||
+                normalized.startsWith("${XdgLayout.N8N_DATA_GUEST_DIR}/database.sqlite.")
         }
 
         /**
@@ -581,10 +594,17 @@ class RootfsFileManager(
             }
             return normalized == "/root" ||
                 normalized == "/root/.n8n-files" ||
+                normalized == XdgLayout.WORKFLOWS_GUEST_DIR ||
+                normalized == XdgLayout.CONFIGS_GUEST_DIR ||
+                normalized == XdgLayout.POCKETDROID_GUEST_DIR ||
+                normalized == XdgLayout.XDG_DATA_HOME ||
                 isProtectedLiveN8nPath(normalized)
         }
 
         val QUICK_JUMP_PATHS: List<String> = listOf(
+            XdgLayout.WORKFLOWS_GUEST_DIR,
+            XdgLayout.LOGS_GUEST_DIR,
+            XdgLayout.CONFIGS_GUEST_DIR,
             "/root",
             "/root/.n8n",
             "/root/.n8n-files",

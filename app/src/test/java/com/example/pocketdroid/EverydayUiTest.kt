@@ -94,15 +94,18 @@ class EverydayUiTest {
     @Test
     fun buildBreadcrumbsProducesFriendlyEverydayAndRawDeveloperSegments() {
         val workflow = EverydayPresentation.buildBreadcrumbs("/root/.n8n-files", developerMode = false)
-        assertEquals(listOf("This Server", "Workflow Files"), workflow.map { it.label })
+        assertEquals(listOf("This Server", "Workflows"), workflow.map { it.label })
         assertEquals("/root/.n8n-files", workflow.last().alpinePath)
 
-        val nested = EverydayPresentation.buildBreadcrumbs("/root/.n8n-files/archive/2026", developerMode = false)
-        assertEquals(listOf("This Server", "Workflow Files", "archive", "2026"), nested.map { it.label })
-        assertEquals("/root/.n8n-files/archive", nested[2].alpinePath)
+        val xdgWorkflow = EverydayPresentation.buildBreadcrumbs("/Workflows/archive/2026", developerMode = false)
+        assertEquals(listOf("This Server", "Workflows", "archive", "2026"), xdgWorkflow.map { it.label })
+        assertEquals("/Workflows/archive", xdgWorkflow[2].alpinePath)
 
         val appData = EverydayPresentation.buildBreadcrumbs("/root/.n8n", developerMode = false)
-        assertEquals(listOf("This Server", "App Data"), appData.map { it.label })
+        assertEquals(listOf("This Server", "System Internals"), appData.map { it.label })
+
+        val xdgAppData = EverydayPresentation.buildBreadcrumbs(EverydayPresentation.APP_DATA_PATH, developerMode = false)
+        assertEquals(listOf("This Server", "System Internals"), xdgAppData.map { it.label })
 
         val backups = EverydayPresentation.buildBreadcrumbs(
             EverydayPresentation.BACKUPS_VIRTUAL_PATH,
@@ -129,16 +132,16 @@ class EverydayUiTest {
     fun quickAccessFilteringHidesSystemPathsInEverydayModeUnlessToggled() {
         val everyday = EverydayPresentation.quickAccessItems(developerMode = false, showSystemAndHidden = false)
         assertEquals(
-            listOf("Workflow Files", "App Data", "Backups", "My Folder"),
+            listOf("Workflows", "Logs", "Configs", "Backups"),
             everyday.map { it.label },
         )
         assertTrue(everyday.none { it.alpinePath in listOf("/etc", "/tmp", "/") })
 
         val withHidden = EverydayPresentation.quickAccessItems(developerMode = false, showSystemAndHidden = true)
-        assertEquals(7, withHidden.size)
+        assertEquals(9, withHidden.size)
 
-        val dev = EverydayPresentation.quickAccessItems(developerMode = true, showSystemAndHidden = false)
-        assertEquals(7, dev.size)
+        val devHiddenOff = EverydayPresentation.quickAccessItems(developerMode = true, showSystemAndHidden = false)
+        assertEquals(listOf("Workflows", "Logs", "Configs", "Backups"), devHiddenOff.map { it.label })
     }
 
     @Test

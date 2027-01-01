@@ -77,7 +77,7 @@ data class DashboardUiState(
     val storageStats: StorageStats? = null,
     val batteryStats: BatteryStats? = null,
     val localAddresses: List<LocalNetworkAddress> = emptyList(),
-    val allowLanAccess: Boolean = true,
+    val allowLanAccess: Boolean = false,
     val errorMessage: String? = null,
     val userMessage: String? = null,
     val openUrlEvent: String? = null,

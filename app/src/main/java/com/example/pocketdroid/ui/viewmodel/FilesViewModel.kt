@@ -117,12 +117,8 @@ class FilesViewModel(
     private val _uiState = MutableStateFlow(
         FilesUiState(
             developerMode = initialDevMode,
-            showHidden = initialDevMode,
-            currentPath = if (initialDevMode) {
-                EverydayPresentation.MY_FOLDER_PATH
-            } else {
-                EverydayPresentation.WORKFLOW_FILES_PATH
-            },
+            showHidden = false,
+            currentPath = EverydayPresentation.WORKFLOW_FILES_PATH,
         )
     )
     val uiState: StateFlow<FilesUiState> = _uiState.asStateFlow()
@@ -151,12 +147,7 @@ class FilesViewModel(
                 }
             }
         }
-        val startPath = if (initialDevMode) {
-            EverydayPresentation.MY_FOLDER_PATH
-        } else {
-            EverydayPresentation.WORKFLOW_FILES_PATH
-        }
-        loadDirectory(startPath, fallbackToMyFolder = !initialDevMode)
+        loadDirectory(EverydayPresentation.WORKFLOW_FILES_PATH, fallbackToMyFolder = true)
     }
 
     fun refresh() {
@@ -165,12 +156,7 @@ class FilesViewModel(
 
     fun refreshIfNotReady() {
         if (!_uiState.value.isRootfsReady) {
-            val startPath = if (_uiState.value.developerMode) {
-                EverydayPresentation.MY_FOLDER_PATH
-            } else {
-                EverydayPresentation.WORKFLOW_FILES_PATH
-            }
-            loadDirectory(startPath, fallbackToMyFolder = !_uiState.value.developerMode)
+            loadDirectory(EverydayPresentation.WORKFLOW_FILES_PATH, fallbackToMyFolder = true)
         }
     }
 

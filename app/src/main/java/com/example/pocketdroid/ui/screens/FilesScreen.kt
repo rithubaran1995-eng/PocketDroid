@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.automirrored.outlined.NoteAdd
@@ -76,6 +78,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.pocketdroid.data.BackupEntry
 import com.example.pocketdroid.data.BackupFormat
+import com.example.pocketdroid.runtime.CsvPreviewParser
 import com.example.pocketdroid.runtime.RootfsEntry
 import com.example.pocketdroid.runtime.RootfsFileManager
 import com.example.pocketdroid.ui.components.BadgeTone
@@ -761,9 +764,18 @@ fun FilesContent(
         )
     }
 
-    // Built-in text editor dialog
+    // Built-in text editor dialog (with structured Table / Raw toggle for CSV & TSV files)
     val editor = uiState.editorState
     if (editor != null) {
+        val isTabular = remember(editor.fileName) { CsvPreviewParser.isTabularFileName(editor.fileName) }
+        var showTableView by remember(editor.alpinePath) { mutableStateOf(isTabular) }
+        val tablePreview = remember(editor.draftContent, editor.fileName, showTableView) {
+            if (isTabular && showTableView) {
+                CsvPreviewParser.parse(editor.draftContent, editor.fileName)
+            } else {
+                null
+            }
+        }
         AlertDialog(
             onDismissRequest = onDismissEditor,
             title = {
@@ -782,14 +794,85 @@ fun FilesContent(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    OutlinedTextField(
-                        value = editor.draftContent,
-                        onValueChange = onEditorDraftChanged,
-                        textStyle = MonospaceBodyStyle,
-                        minLines = 6,
-                        maxLines = 14,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    if (isTabular) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = showTableView,
+                                onClick = { showTableView = true },
+                                label = { Text(text = "Table") },
+                            )
+                            FilterChip(
+                                selected = !showTableView,
+                                onClick = { showTableView = false },
+                                label = { Text(text = "Raw") },
+                            )
+                        }
+                    }
+                    if (isTabular && showTableView && tablePreview != null) {
+                        if (tablePreview.headers.isEmpty()) {
+                            Text(
+                                text = "This file is empty.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            val hScroll = rememberScrollState()
+                            val vScroll = rememberScrollState()
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 320.dp)
+                                    .verticalScroll(vScroll)
+                                    .horizontalScroll(hScroll),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    tablePreview.headers.forEach { header ->
+                                        Text(
+                                            text = header.ifEmpty { "—" },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.width(120.dp),
+                                        )
+                                    }
+                                }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                tablePreview.rows.forEach { row ->
+                                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        tablePreview.headers.indices.forEach { idx ->
+                                            Text(
+                                                text = row.getOrNull(idx).orEmpty(),
+                                                style = MonospaceBodyStyle,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.width(120.dp),
+                                            )
+                                        }
+                                    }
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                }
+                            }
+                            if (tablePreview.truncated) {
+                                Text(
+                                    text = "Showing first ${CsvPreviewParser.MAX_PREVIEW_ROWS} rows × ${CsvPreviewParser.MAX_PREVIEW_COLUMNS} columns. Switch to Raw to edit the full file.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    } else {
+                        OutlinedTextField(
+                            value = editor.draftContent,
+                            onValueChange = onEditorDraftChanged,
+                            textStyle = MonospaceBodyStyle,
+                            minLines = 6,
+                            maxLines = 14,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 }
             },
             confirmButton = {

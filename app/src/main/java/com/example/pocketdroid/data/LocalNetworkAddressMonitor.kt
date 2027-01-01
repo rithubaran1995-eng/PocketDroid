@@ -76,26 +76,50 @@ class LocalNetworkAddressMonitor(
 
     private fun readSystemAddresses(): List<LocalNetworkAddress> {
         val raw = mutableListOf<Pair<String, String>>()
+        val cm = appContext.getSystemService(ConnectivityManager::class.java)
+        if (cm != null) {
+            val activeNetwork = runCatching { cm.activeNetwork }.getOrNull()
+            if (activeNetwork != null) {
+                collectAddressesFromNetwork(cm, activeNetwork, raw)
+            }
+        }
         val interfaces = runCatching { NetworkInterface.getNetworkInterfaces() }.getOrNull()
-            ?: return emptyList()
-        while (interfaces.hasMoreElements()) {
-            val iface = interfaces.nextElement()
-            val isUp = runCatching { iface.isUp }.getOrDefault(false)
-            val isLoopback = runCatching { iface.isLoopback }.getOrDefault(true)
-            if (!isUp || isLoopback) continue
+        if (interfaces != null) {
+            while (interfaces.hasMoreElements()) {
+                val iface = interfaces.nextElement()
+                val isUp = runCatching { iface.isUp }.getOrDefault(false)
+                val isLoopback = runCatching { iface.isLoopback }.getOrDefault(true)
+                if (!isUp || isLoopback) continue
 
-            val name = iface.name.orEmpty()
-            if (isExcludedInterface(name)) continue
+                val name = iface.name.orEmpty()
+                if (isExcludedInterface(name)) continue
 
-            val addresses = iface.inetAddresses
-            while (addresses.hasMoreElements()) {
-                val addr = addresses.nextElement()
-                if (addr !is Inet4Address || addr.isLoopbackAddress || addr.isLinkLocalAddress) continue
-                val hostAddress = addr.hostAddress ?: continue
-                raw.add(name to hostAddress)
+                val addresses = iface.inetAddresses
+                while (addresses.hasMoreElements()) {
+                    val addr = addresses.nextElement()
+                    if (addr !is Inet4Address || addr.isLoopbackAddress || addr.isLinkLocalAddress) continue
+                    val hostAddress = addr.hostAddress ?: continue
+                    raw.add(name to hostAddress)
+                }
             }
         }
         return rankAndFilter(raw)
+    }
+
+    private fun collectAddressesFromNetwork(
+        cm: ConnectivityManager,
+        network: Network,
+        out: MutableList<Pair<String, String>>,
+    ) {
+        val props = runCatching { cm.getLinkProperties(network) }.getOrNull() ?: return
+        val ifaceName = props.interfaceName.orEmpty()
+        if (ifaceName.isEmpty() || isExcludedInterface(ifaceName)) return
+        for (linkAddr in props.linkAddresses) {
+            val addr = linkAddr.address
+            if (addr !is Inet4Address || addr.isLoopbackAddress || addr.isLinkLocalAddress) continue
+            val hostAddress = addr.hostAddress ?: continue
+            out.add(ifaceName to hostAddress)
+        }
     }
 
     companion object {
@@ -155,7 +179,17 @@ class LocalNetworkAddressMonitor(
                 .toList()
         }
 
-        fun buildLocalUrl(ip: String, port: Int): String = "http://${ip.trim()}:$port"
+        fun buildLocalUrl(ip: String, port: Int): String {
+            val trimmed = ip.trim()
+            if (port !in 1..65535) return ""
+            val allowedHost = isUsableIpv4(trimmed) ||
+                trimmed == "127.0.0.1" ||
+                trimmed.equals("localhost", ignoreCase = true)
+            if (!allowedHost) return ""
+            return runCatching {
+                java.net.URI("http", null, trimmed, port, null, null, null).toASCIIString()
+            }.getOrDefault("")
+        }
 
         fun validateWebhookAddress(raw: String): String? {
             val trimmed = raw.trim()

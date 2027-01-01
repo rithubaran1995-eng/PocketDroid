@@ -20,7 +20,7 @@ data class AppSettings(
     val detectedTotalRamGb: Long = DeviceRamTuner.formatRamGb(detectedTotalRamMb),
     val effectiveNodeHeapMb: Int = DeviceRamTuner.resolveNodeHeapMb(nodeMaxOldSpaceMb, detectedTotalRamMb),
     val effectiveConcurrencyLimit: Int = DeviceRamTuner.resolveConcurrency(n8nConcurrencyLimit, detectedTotalRamMb),
-    val allowLanAccess: Boolean = true,
+    val allowLanAccess: Boolean = false,
     val webhookBaseUrl: String = "",
     val developerMode: Boolean = false,
     val logsInMemoryOnly: Boolean = false,

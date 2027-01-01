@@ -49,16 +49,22 @@ data class ActivityItem(
 
 object EverydayPresentation {
 
-    const val WORKFLOW_FILES_PATH = "/root/.n8n-files"
-    const val APP_DATA_PATH = "/root/.n8n"
+    const val WORKFLOW_FILES_PATH = com.example.pocketdroid.runtime.XdgLayout.WORKFLOWS_GUEST_DIR
+    const val LOGS_PATH = com.example.pocketdroid.runtime.XdgLayout.LOGS_GUEST_DIR
+    const val CONFIGS_PATH = com.example.pocketdroid.runtime.XdgLayout.CONFIGS_GUEST_DIR
+    const val APP_DATA_PATH = com.example.pocketdroid.runtime.XdgLayout.N8N_DATA_GUEST_DIR
+    const val LEGACY_WORKFLOW_FILES_PATH = "/root/.n8n-files"
+    const val LEGACY_APP_DATA_PATH = "/root/.n8n"
     const val MY_FOLDER_PATH = "/root"
     const val BACKUPS_VIRTUAL_PATH = "@backups"
 
     val ALL_QUICK_ACCESS: List<QuickAccessItem> = listOf(
-        QuickAccessItem(label = "Workflow Files", alpinePath = WORKFLOW_FILES_PATH, isSystem = false),
-        QuickAccessItem(label = "App Data", alpinePath = APP_DATA_PATH, isSystem = false),
+        QuickAccessItem(label = "Workflows", alpinePath = WORKFLOW_FILES_PATH, isSystem = false),
+        QuickAccessItem(label = "Logs", alpinePath = LOGS_PATH, isSystem = false),
+        QuickAccessItem(label = "Configs", alpinePath = CONFIGS_PATH, isSystem = false),
         QuickAccessItem(label = "Backups", alpinePath = BACKUPS_VIRTUAL_PATH, isSystem = false),
-        QuickAccessItem(label = "My Folder", alpinePath = MY_FOLDER_PATH, isSystem = false),
+        QuickAccessItem(label = "System Internals", alpinePath = APP_DATA_PATH, isSystem = true),
+        QuickAccessItem(label = "My Folder", alpinePath = MY_FOLDER_PATH, isSystem = true),
         QuickAccessItem(label = "System Config", alpinePath = "/etc", isSystem = true),
         QuickAccessItem(label = "Temporary", alpinePath = "/tmp", isSystem = true),
         QuickAccessItem(label = "All Files", alpinePath = "/", isSystem = true),
@@ -163,7 +169,7 @@ object EverydayPresentation {
         developerMode: Boolean,
         showSystemAndHidden: Boolean,
     ): List<QuickAccessItem> {
-        return if (developerMode || showSystemAndHidden) {
+        return if (showSystemAndHidden) {
             ALL_QUICK_ACCESS
         } else {
             ALL_QUICK_ACCESS.filterNot { it.isSystem }
@@ -197,19 +203,55 @@ object EverydayPresentation {
             normalized == WORKFLOW_FILES_PATH || normalized.startsWith("$WORKFLOW_FILES_PATH/") -> {
                 val list = mutableListOf(
                     rootCrumb,
-                    BreadcrumbSegment("Workflow Files", WORKFLOW_FILES_PATH),
+                    BreadcrumbSegment("Workflows", WORKFLOW_FILES_PATH),
                 )
                 val tail = normalized.removePrefix(WORKFLOW_FILES_PATH).removePrefix("/")
                 appendSubSegments(list, WORKFLOW_FILES_PATH, tail)
                 list
             }
+            normalized == LOGS_PATH || normalized.startsWith("$LOGS_PATH/") -> {
+                val list = mutableListOf(
+                    rootCrumb,
+                    BreadcrumbSegment("Logs", LOGS_PATH),
+                )
+                val tail = normalized.removePrefix(LOGS_PATH).removePrefix("/")
+                appendSubSegments(list, LOGS_PATH, tail)
+                list
+            }
+            normalized == CONFIGS_PATH || normalized.startsWith("$CONFIGS_PATH/") -> {
+                val list = mutableListOf(
+                    rootCrumb,
+                    BreadcrumbSegment("Configs", CONFIGS_PATH),
+                )
+                val tail = normalized.removePrefix(CONFIGS_PATH).removePrefix("/")
+                appendSubSegments(list, CONFIGS_PATH, tail)
+                list
+            }
+            normalized == LEGACY_WORKFLOW_FILES_PATH || normalized.startsWith("$LEGACY_WORKFLOW_FILES_PATH/") -> {
+                val list = mutableListOf(
+                    rootCrumb,
+                    BreadcrumbSegment("Workflows", LEGACY_WORKFLOW_FILES_PATH),
+                )
+                val tail = normalized.removePrefix(LEGACY_WORKFLOW_FILES_PATH).removePrefix("/")
+                appendSubSegments(list, LEGACY_WORKFLOW_FILES_PATH, tail)
+                list
+            }
             normalized == APP_DATA_PATH || normalized.startsWith("$APP_DATA_PATH/") -> {
                 val list = mutableListOf(
                     rootCrumb,
-                    BreadcrumbSegment("App Data", APP_DATA_PATH),
+                    BreadcrumbSegment("System Internals", APP_DATA_PATH),
                 )
                 val tail = normalized.removePrefix(APP_DATA_PATH).removePrefix("/")
                 appendSubSegments(list, APP_DATA_PATH, tail)
+                list
+            }
+            normalized == LEGACY_APP_DATA_PATH || normalized.startsWith("$LEGACY_APP_DATA_PATH/") -> {
+                val list = mutableListOf(
+                    rootCrumb,
+                    BreadcrumbSegment("System Internals", LEGACY_APP_DATA_PATH),
+                )
+                val tail = normalized.removePrefix(LEGACY_APP_DATA_PATH).removePrefix("/")
+                appendSubSegments(list, LEGACY_APP_DATA_PATH, tail)
                 list
             }
             normalized == MY_FOLDER_PATH -> listOf(

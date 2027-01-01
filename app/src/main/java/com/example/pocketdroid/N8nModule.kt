@@ -9,6 +9,7 @@ import com.example.pocketdroid.runtime.InstallNetworkGuard
 import com.example.pocketdroid.runtime.ProcessManager
 import com.example.pocketdroid.runtime.ProotExecutor
 import com.example.pocketdroid.runtime.RuntimePaths
+import com.example.pocketdroid.runtime.XdgLayout
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -93,8 +94,8 @@ class N8nModule : Module {
     override val backupSpec: AppBackupSpec = AppBackupSpec(
         moduleId = MODULE_ID,
         displayName = "n8n",
-        includePaths = listOf("/root/.n8n", "/root/.n8n-files"),
-        excludeSubpaths = listOf("/root/.n8n/.cache"),
+        includePaths = listOf(XdgLayout.N8N_DATA_GUEST_DIR, XdgLayout.WORKFLOWS_GUEST_DIR),
+        excludeSubpaths = listOf("${XdgLayout.N8N_DATA_GUEST_DIR}/.cache"),
         backupFilePrefix = "n8n-backup-",
     )
 
@@ -137,8 +138,9 @@ class N8nModule : Module {
     override fun isInstalled(): Boolean {
         val runtimePaths = paths ?: return false
         val binFile = File(runtimePaths.rootfsDir, N8N_BIN_REL_PATH)
-        val markerFile = File(runtimePaths.rootfsDir, N8N_MARKER_REL_PATH)
-        return markerFile.isFile || binFile.exists()
+        val xdgMarker = XdgLayout.guestToHost(runtimePaths.rootfsDir, N8N_XDG_MARKER_GUEST_PATH)
+        val legacyMarker = File(runtimePaths.rootfsDir, N8N_MARKER_REL_PATH)
+        return xdgMarker.isFile || legacyMarker.isFile || binFile.exists()
     }
 
     override fun install() {
@@ -204,7 +206,7 @@ class N8nModule : Module {
                     throw IllegalStateException("Failed to install n8n via npm (exit $n8nExit)")
                 }
 
-                val markerFile = File(runtimePaths.rootfsDir, N8N_MARKER_REL_PATH)
+                val markerFile = XdgLayout.guestToHost(runtimePaths.rootfsDir, N8N_XDG_MARKER_GUEST_PATH)
                 markerFile.parentFile?.mkdirs()
                 markerFile.writeText("installed")
                 LogStore.append(TAG, "n8n installation completed", LogStore.Level.INFO)
@@ -402,10 +404,13 @@ class N8nModule : Module {
         const val PORT_PROBE_TIMEOUT_MS = 500
         private const val N8N_BIN_REL_PATH = "usr/local/bin/n8n"
         private const val N8N_MARKER_REL_PATH = "root/.n8n/.pocketdroid_installed"
+        private const val N8N_XDG_MARKER_GUEST_PATH = "${XdgLayout.N8N_DATA_GUEST_DIR}/.pocketdroid_installed"
         const val N8N_VERSION = "2.50.16"
         const val INSTALL_HEARTBEAT_INTERVAL_MS = 15_000L
-        const val NODE_COMPILE_CACHE_DIR = "/root/.n8n/.cache/v8-compile-cache"
-        const val BINARY_DATA_DIR = "/root/.n8n/binaryData"
+        const val N8N_USER_FOLDER = XdgLayout.N8N_DATA_GUEST_DIR
+        const val N8N_FILES_DIR = XdgLayout.WORKFLOWS_GUEST_DIR
+        const val NODE_COMPILE_CACHE_DIR = XdgLayout.N8N_V8_CACHE_GUEST_DIR
+        const val BINARY_DATA_DIR = XdgLayout.N8N_BINARY_DATA_GUEST_DIR
         const val DEFAULT_CONCURRENCY_LIMIT = 4
         const val MIN_CONCURRENCY_LIMIT = 1
         const val MAX_CONCURRENCY_LIMIT = 10
@@ -422,7 +427,31 @@ class N8nModule : Module {
         internal const val INSTALL_N8N_COMMAND =
             "npm install -g n8n@$N8N_VERSION --omit=dev --prefer-offline --no-audit --no-fund --maxsockets=8 --loglevel=http --fetch-retries=5 --fetch-retry-mintimeout=3000 --fetch-retry-maxtimeout=20000 && npm cache clean --force"
         internal const val START_COMMAND =
-            "mkdir -p /root/.n8n /root/.n8n-files $BINARY_DATA_DIR $NODE_COMPILE_CACHE_DIR && (find $BINARY_DATA_DIR -type f -mmin +1440 -delete 2>/dev/null || true) && ([ -f /root/.n8n/.n8n/config ] && chmod 600 /root/.n8n/.n8n/config || true) && exec n8n start"
+            "mkdir -p $N8N_USER_FOLDER $N8N_FILES_DIR $BINARY_DATA_DIR $NODE_COMPILE_CACHE_DIR && (find $BINARY_DATA_DIR -type f -mmin +1440 -delete 2>/dev/null || true) && ([ -f $N8N_USER_FOLDER/.n8n/config ] && chmod 600 $N8N_USER_FOLDER/.n8n/config || true) && exec n8n start"
+
+        private val SAFE_WORKFLOW_FILENAME_REGEX = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,120}\\.json$")
+
+        internal fun sanitizeWorkflowExportFileName(raw: String): String? {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty() || trimmed.contains("..") || trimmed.contains('/') || trimmed.contains('\\')) {
+                return null
+            }
+            return if (SAFE_WORKFLOW_FILENAME_REGEX.matches(trimmed)) trimmed else null
+        }
+
+        internal fun buildExportWorkflowsCommand(fileName: String): String {
+            val safeName = requireNotNull(sanitizeWorkflowExportFileName(fileName)) {
+                "Invalid workflow export file name: $fileName"
+            }
+            return "mkdir -p $N8N_FILES_DIR && exec n8n export:workflow --all --output=$N8N_FILES_DIR/$safeName"
+        }
+
+        internal fun buildImportWorkflowsCommand(fileName: String): String {
+            val safeName = requireNotNull(sanitizeWorkflowExportFileName(fileName)) {
+                "Invalid workflow import file name: $fileName"
+            }
+            return "exec n8n import:workflow --input=$N8N_FILES_DIR/$safeName"
+        }
 
         internal fun buildNodeOptions(maxOldSpaceMb: Int): String =
             "--max-old-space-size=${maxOldSpaceMb.coerceAtLeast(256)} --dns-result-order=ipv4first --no-network-family-autoselection"
@@ -528,7 +557,10 @@ class N8nModule : Module {
 
         internal fun isFatalStartError(message: String): Boolean {
             return message.startsWith("Missing/invalid in ") ||
-                message.contains("Alpine rootfs is not installed", ignoreCase = true)
+                message.contains("Alpine rootfs is not installed", ignoreCase = true) ||
+                message.contains("EADDRINUSE", ignoreCase = true) ||
+                message.contains("address already in use", ignoreCase = true) ||
+                message.contains("BindException", ignoreCase = true)
         }
 
         internal fun shouldReportHealthy(
@@ -580,7 +612,7 @@ class N8nModule : Module {
         internal fun buildStartEnvironment(
             port: Int = DEFAULT_PORT,
             maxOldSpaceMb: Int = 1024,
-            allowLanAccess: Boolean = true,
+            allowLanAccess: Boolean = false,
             webhookBaseUrl: String = "",
             timeZoneId: String = java.util.TimeZone.getDefault().id,
             concurrencyLimit: Int = DEFAULT_CONCURRENCY_LIMIT,
@@ -595,8 +627,8 @@ class N8nModule : Module {
 
             put("N8N_PORT", port.toString())
             put("N8N_LISTEN_ADDRESS", if (allowLanAccess) "0.0.0.0" else "127.0.0.1")
-            put("N8N_USER_FOLDER", "/root/.n8n")
-            put("N8N_RESTRICT_FILE_ACCESS_TO", "/root/.n8n-files")
+            put("N8N_USER_FOLDER", N8N_USER_FOLDER)
+            put("N8N_RESTRICT_FILE_ACCESS_TO", N8N_FILES_DIR)
             put("N8N_DEFAULT_BINARY_DATA_MODE", "filesystem")
             put("N8N_BINARY_DATA_STORAGE_PATH", BINARY_DATA_DIR)
             put("N8N_PAYLOAD_SIZE_MAX", "64")

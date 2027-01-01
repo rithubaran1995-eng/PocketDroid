@@ -25,6 +25,12 @@ class ProotExecutor(
             throw IOException("Alpine rootfs is not installed yet")
         }
         paths.ensureBaseDirs()
+        runCatching {
+            val report = XdgLayout.ensureAndMigrate(paths.rootfsDir)
+            report.warnings.forEach { warn ->
+                LogStore.append("XdgLayout", warn, LogStore.Level.WARN)
+            }
+        }
         runCatching { AlpineDnsSync.sync(appContext, paths.rootfsDir) }
     }
 
@@ -244,6 +250,7 @@ class ProotExecutor(
             add("TERM=xterm-256color")
             add("LANG=C.UTF-8")
             add("PATH=$DEFAULT_PATH")
+            XdgLayout.buildProotXdgEnv().forEach { (key, value) -> add("$key=$value") }
             extraEnv.forEach { (key, value) -> add("$key=$value") }
         }
 

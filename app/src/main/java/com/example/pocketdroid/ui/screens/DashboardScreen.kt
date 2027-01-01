@@ -99,6 +99,7 @@ fun DashboardRoute(
     modifier: Modifier = Modifier,
     onOpenWorkflowFiles: () -> Unit = {},
     onOpenTaskManager: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -191,6 +192,7 @@ fun DashboardRoute(
         onOpenModules = onOpenModules,
         onOpenWorkflowFiles = onOpenWorkflowFiles,
         onOpenTaskManager = onOpenTaskManager,
+        onOpenSettings = onOpenSettings,
         onDismissError = viewModel::onErrorDismissed,
         onCopyLocalLink = viewModel::onCopyLocalLink,
         onShareLocalLink = viewModel::onShareLocalLink,
@@ -214,6 +216,7 @@ fun DashboardContent(
     onRunGuidedSetup: () -> Unit = onSetupAlpine,
     onOpenWorkflowFiles: () -> Unit = {},
     onOpenTaskManager: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
     onRestartN8n: () -> Unit = {},
     onCopyLocalLink: (String) -> Unit = {},
     onShareLocalLink: (String) -> Unit = {},
@@ -289,6 +292,7 @@ fun DashboardContent(
                     onCopyLink = onCopyLocalLink,
                     onShareLink = onShareLocalLink,
                     developerMode = false,
+                    onOpenSettings = onOpenSettings,
                     onOpenRemoteLinkApps = onOpenModules,
                 )
             }
@@ -457,6 +461,7 @@ fun DashboardContent(
                     onCopyLink = onCopyLocalLink,
                     onShareLink = onShareLocalLink,
                     developerMode = true,
+                    onOpenSettings = onOpenSettings,
                     onOpenRemoteLinkApps = onOpenModules,
                 )
             }

@@ -19,7 +19,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -51,7 +53,26 @@ import com.example.pocketdroid.ui.theme.MonospaceBodyStyle
 import com.example.pocketdroid.ui.theme.PocketDroidTheme
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
+import com.google.zxing.WriterException
 import com.google.zxing.qrcode.QRCodeWriter
+import java.net.URI
+
+sealed interface QrRenderState {
+    data object Loading : QrRenderState
+    data class Ready(val bitmap: Bitmap) : QrRenderState
+    data class Error(val reason: String) : QrRenderState
+}
+
+internal fun validateQrPayload(content: String, sizePx: Int): String? {
+    if (sizePx <= 0) return "Invalid QR dimensions."
+    val trimmed = content.trim()
+    if (trimmed.isEmpty()) return "Local link is empty."
+    val uri = runCatching { URI(trimmed) }.getOrNull() ?: return "Local link is malformed."
+    val scheme = uri.scheme?.lowercase().orEmpty()
+    if (scheme != "http" && scheme != "https") return "Unsupported link scheme."
+    if (uri.host.isNullOrBlank()) return "Local link is missing a host."
+    return null
+}
 
 @Composable
 fun LocalNetworkCard(
@@ -64,7 +85,9 @@ fun LocalNetworkCard(
     modifier: Modifier = Modifier,
     initialExpanded: Boolean = false,
     developerMode: Boolean = false,
+    onOpenSettings: (() -> Unit)? = null,
     onOpenRemoteLinkApps: (() -> Unit)? = null,
+    qrStateOverride: QrRenderState? = null,
 ) {
     var otherExpanded by rememberSaveable { mutableStateOf(initialExpanded) }
     val primary = addresses.firstOrNull()
@@ -101,6 +124,14 @@ fun LocalNetworkCard(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (onOpenSettings != null) {
+                    TonalActionButton(
+                        text = "Enable Wi-Fi Sharing",
+                        onClick = onOpenSettings,
+                        icon = Icons.Outlined.Settings,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
             primary == null -> {
                 Text(
@@ -111,71 +142,123 @@ fun LocalNetworkCard(
             }
             else -> {
                 val primaryUrl = LocalNetworkAddressMonitor.buildLocalUrl(primary.ip, port)
-                val qrBitmap by produceState<Bitmap?>(initialValue = null, primaryUrl) {
-                    value = withContext(Dispatchers.Default) {
-                        generateQrBitmap(primaryUrl, QR_PIXEL_SIZE)
-                    }
-                }
-
-                SelectionContainer {
+                if (primaryUrl.isEmpty()) {
                     Text(
-                        text = primaryUrl,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        text = "Unable to build a valid local link for ${primary.ip}:$port.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
                     )
-                }
-                Text(
-                    text = if (developerMode) {
-                        "${primary.type.label} (${primary.interfaceName})"
-                    } else {
-                        primary.type.label
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-
-                val resolvedQr = qrBitmap
-                if (resolvedQr != null) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .background(Color.White, RoundedCornerShape(12.dp))
-                                .padding(12.dp),
-                        ) {
-                            Image(
-                                bitmap = resolvedQr.asImageBitmap(),
-                                contentDescription = "QR code for $primaryUrl",
-                                filterQuality = FilterQuality.None,
-                                modifier = Modifier
-                                    .size(168.dp)
-                                    .semantics { contentDescription = "QR code for $primaryUrl" },
-                            )
+                } else {
+                    val computedQrState by produceState<QrRenderState>(initialValue = QrRenderState.Loading, primaryUrl) {
+                        value = withContext(Dispatchers.Default) {
+                            generateQrBitmap(primaryUrl, QR_PIXEL_SIZE)
                         }
                     }
-                }
+                    val qrState = qrStateOverride ?: computedQrState
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    TonalActionButton(
-                        text = "Copy link",
-                        onClick = { onCopyLink(primaryUrl) },
-                        icon = Icons.Outlined.ContentCopy,
-                        modifier = Modifier.weight(1f),
+                    SelectionContainer {
+                        Text(
+                            text = primaryUrl,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    Text(
+                        text = if (developerMode) {
+                            "${primary.type.label} (${primary.interfaceName})"
+                        } else {
+                            primary.type.label
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    OutlinedActionButton(
-                        text = "Share link",
-                        onClick = { onShareLink(primaryUrl) },
-                        icon = Icons.Outlined.Share,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
+
+                    when (qrState) {
+                        is QrRenderState.Loading -> {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(192.dp)
+                                        .background(
+                                            MaterialTheme.colorScheme.surfaceVariant,
+                                            RoundedCornerShape(12.dp),
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    CircularProgressIndicator(modifier = Modifier.size(28.dp))
+                                }
+                            }
+                        }
+                        is QrRenderState.Ready -> {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .background(Color.White, RoundedCornerShape(12.dp))
+                                        .padding(12.dp),
+                                ) {
+                                    Image(
+                                        bitmap = qrState.bitmap.asImageBitmap(),
+                                        contentDescription = "QR code for $primaryUrl",
+                                        filterQuality = FilterQuality.None,
+                                        modifier = Modifier
+                                            .size(168.dp)
+                                            .semantics { contentDescription = "QR code for $primaryUrl" },
+                                    )
+                                }
+                            }
+                        }
+                        is QrRenderState.Error -> {
+                            Surface(
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = "Couldn't create QR code",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                    )
+                                    Text(
+                                        text = qrState.reason,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        TonalActionButton(
+                            text = "Copy link",
+                            onClick = { onCopyLink(primaryUrl) },
+                            icon = Icons.Outlined.ContentCopy,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedActionButton(
+                            text = "Share link",
+                            onClick = { onShareLink(primaryUrl) },
+                            icon = Icons.Outlined.Share,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
 
                 if (others.isNotEmpty()) {
                     HorizontalDivider()
@@ -203,8 +286,9 @@ fun LocalNetworkCard(
                     }
                     AnimatedVisibility(visible = otherExpanded) {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            others.forEach { addr ->
-                                val url = LocalNetworkAddressMonitor.buildLocalUrl(addr.ip, port)
+                        others.forEach { addr ->
+                            val url = LocalNetworkAddressMonitor.buildLocalUrl(addr.ip, port)
+                            if (url.isNotEmpty()) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -243,8 +327,10 @@ fun LocalNetworkCard(
                             }
                         }
                     }
+                    }
                 }
             }
+        }
         }
 
         if (allowLanAccess) {
@@ -278,10 +364,14 @@ fun LocalNetworkCard(
     }
 }
 
-private fun generateQrBitmap(content: String, sizePx: Int): Bitmap? {
-    return runCatching {
+private fun generateQrBitmap(content: String, sizePx: Int): QrRenderState {
+    val validationError = validateQrPayload(content, sizePx)
+    if (validationError != null) {
+        return QrRenderState.Error(validationError)
+    }
+    return try {
         val hints = mapOf(EncodeHintType.MARGIN to 1)
-        val matrix = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, sizePx, sizePx, hints)
+        val matrix = QRCodeWriter().encode(content.trim(), BarcodeFormat.QR_CODE, sizePx, sizePx, hints)
         val pixels = IntArray(sizePx * sizePx)
         for (y in 0 until sizePx) {
             val rowOffset = y * sizePx
@@ -289,15 +379,22 @@ private fun generateQrBitmap(content: String, sizePx: Int): Bitmap? {
                 pixels[rowOffset + x] = if (matrix.get(x, y)) AndroidColor.BLACK else AndroidColor.WHITE
             }
         }
-        Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888).apply {
+        val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888).apply {
             setPixels(pixels, 0, sizePx, 0, 0, sizePx, sizePx)
         }
-    }.getOrNull()
+        QrRenderState.Ready(bitmap)
+    } catch (e: WriterException) {
+        QrRenderState.Error(e.message ?: "QR encoder failed.")
+    } catch (e: IllegalArgumentException) {
+        QrRenderState.Error(e.message ?: "Invalid QR input.")
+    } catch (e: Exception) {
+        QrRenderState.Error(e.message ?: "Unexpected QR error.")
+    }
 }
 
 private const val QR_PIXEL_SIZE = 320
 
-@Preview(showBackground = true)
+@Preview(showBackground = true, widthDp = 360)
 @Composable
 private fun LocalNetworkCardRunningPreview() {
     PocketDroidTheme(dynamicColor = false) {
@@ -318,14 +415,50 @@ private fun LocalNetworkCardRunningPreview() {
     }
 }
 
-@Preview(showBackground = true)
+@Preview(showBackground = true, widthDp = 360)
+@Composable
+private fun LocalNetworkCardLocalOnlyPreview() {
+    PocketDroidTheme(dynamicColor = false) {
+        LocalNetworkCard(
+            isN8nRunning = true,
+            port = 5678,
+            allowLanAccess = false,
+            addresses = emptyList(),
+            onCopyLink = {},
+            onShareLink = {},
+            onOpenSettings = {},
+            modifier = Modifier.padding(16.dp),
+        )
+    }
+}
+
+@Preview(showBackground = true, widthDp = 360)
+@Composable
+private fun LocalNetworkCardQrErrorPreview() {
+    PocketDroidTheme(dynamicColor = false) {
+        LocalNetworkCard(
+            isN8nRunning = true,
+            port = 5678,
+            allowLanAccess = true,
+            addresses = listOf(
+                LocalNetworkAddress("wlan0", "192.168.1.42", NetworkAddressType.WIFI_OR_HOTSPOT),
+            ),
+            onCopyLink = {},
+            onShareLink = {},
+            qrStateOverride = QrRenderState.Error("QR encoder failed."),
+            modifier = Modifier.padding(16.dp),
+        )
+    }
+}
+
+@Preview(showBackground = true, widthDp = 360)
 @Composable
 private fun LocalNetworkCardStoppedPreview() {
     PocketDroidTheme(dynamicColor = false) {
         LocalNetworkCard(
             isN8nRunning = false,
             port = 5678,
-            allowLanAccess = true,
+            allowLanAccess = false,
             addresses = emptyList(),
             onCopyLink = {},
             onShareLink = {},
@@ -334,7 +467,7 @@ private fun LocalNetworkCardStoppedPreview() {
     }
 }
 
-@Preview(showBackground = true)
+@Preview(showBackground = true, widthDp = 360)
 @Composable
 private fun LocalNetworkCardNoAddressPreview() {
     PocketDroidTheme(dynamicColor = false) {
