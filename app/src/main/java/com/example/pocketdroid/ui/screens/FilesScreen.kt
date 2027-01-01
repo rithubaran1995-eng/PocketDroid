@@ -78,6 +78,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.pocketdroid.data.BackupEntry
 import com.example.pocketdroid.data.BackupFormat
+import com.example.pocketdroid.data.FilesRepository
 import com.example.pocketdroid.runtime.CsvPreviewParser
 import com.example.pocketdroid.runtime.RootfsEntry
 import com.example.pocketdroid.runtime.RootfsFileManager
@@ -189,6 +190,8 @@ fun FilesRoute(
         onDeleteEntry = viewModel::onRequestDelete,
         onExportEntry = viewModel::onRequestExport,
         onExportZipFolder = viewModel::onRequestExportZip,
+        onExportAllWorkflows = viewModel::onExportAllWorkflows,
+        onImportWorkflowEntry = viewModel::onImportWorkflowFile,
         onOpenSqliteInspector = viewModel::onOpenSqliteInspector,
         onDismissSqlitePrompt = viewModel::onDismissSqlitePrompt,
         onSelectSqliteTable = viewModel::onSelectSqliteTable,
@@ -246,6 +249,8 @@ fun FilesContent(
     onDismissError: () -> Unit,
     modifier: Modifier = Modifier,
     onExportZipFolder: (String) -> Unit = {},
+    onExportAllWorkflows: () -> Unit = {},
+    onImportWorkflowEntry: (RootfsEntry) -> Unit = {},
     onOpenSqliteInspector: (RootfsEntry) -> Unit = {},
     onDismissSqlitePrompt: () -> Unit = {},
     onSelectSqliteTable: (String) -> Unit = {},
@@ -496,8 +501,52 @@ fun FilesContent(
             modifier = Modifier.fillMaxWidth(),
         )
 
-        if (uiState.isLoading || uiState.isBackingUp || uiState.isRestoring) {
+        if (uiState.isLoading || uiState.isBackingUp || uiState.isRestoring || uiState.isRunningWorkflowAction) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        }
+
+        if (uiState.isWorkflowsView && uiState.isRootfsReady) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = if (!uiState.isN8nInstalled) {
+                        "Install n8n to export or import workflows"
+                    } else if (uiState.isRunningWorkflowAction) {
+                        "Running n8n workflow command…"
+                    } else {
+                        "n8n workflow JSON sync"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedButton(
+                    onClick = onExportAllWorkflows,
+                    enabled = uiState.canRunWorkflowActions,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.defaultMinSize(minHeight = 40.dp),
+                ) {
+                    if (uiState.isRunningWorkflowAction) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Outlined.Backup,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                    Text(
+                        text = if (uiState.isRunningWorkflowAction) " Working…" else " Export All Workflows",
+                        maxLines = 1,
+                    )
+                }
+            }
         }
 
         if (uiState.isBackupsView) {
@@ -671,12 +720,15 @@ fun FilesContent(
                             FileEntryRow(
                                 entry = entry,
                                 developerMode = uiState.developerMode,
+                                canImportWorkflow = FilesRepository.isWorkflowJsonEntry(uiState.currentPath, entry),
+                                workflowActionsEnabled = uiState.canRunWorkflowActions,
                                 onClick = { onEntryClick(entry) },
                                 onEdit = { onEditEntry(entry) },
                                 onRename = { onRenameEntry(entry) },
                                 onDelete = { onDeleteEntry(entry) },
                                 onExport = { onExportEntry(entry) },
                                 onExportZip = { onExportZipFolder(entry.alpinePath) },
+                                onImportWorkflow = { onImportWorkflowEntry(entry) },
                                 onCopyPath = { onCopyPath(entry) },
                                 onProperties = { onShowProperties(entry) },
                             )
@@ -1434,12 +1486,15 @@ private fun PropertyRow(label: String, value: String) {
 private fun FileEntryRow(
     entry: RootfsEntry,
     developerMode: Boolean,
+    canImportWorkflow: Boolean,
+    workflowActionsEnabled: Boolean,
     onClick: () -> Unit,
     onEdit: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
     onExport: () -> Unit,
     onExportZip: () -> Unit,
+    onImportWorkflow: () -> Unit,
     onCopyPath: () -> Unit,
     onProperties: () -> Unit,
 ) {
@@ -1517,6 +1572,17 @@ private fun FileEntryRow(
                     )
                 }
                 if (!entry.isDirectory && !entry.isSymlink) {
+                    if (canImportWorkflow) {
+                        DropdownMenuItem(
+                            text = { Text(text = "Import into n8n") },
+                            leadingIcon = { Icon(Icons.Outlined.UploadFile, contentDescription = null) },
+                            enabled = workflowActionsEnabled,
+                            onClick = {
+                                menuExpanded = false
+                                onImportWorkflow()
+                            },
+                        )
+                    }
                     DropdownMenuItem(
                         text = { Text(text = "Edit") },
                         onClick = {

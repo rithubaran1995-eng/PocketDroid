@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.pocketdroid.N8nModule
 import com.example.pocketdroid.data.BackupEntry
 import com.example.pocketdroid.data.BackupPreview
 import com.example.pocketdroid.data.FilesRepository
@@ -87,6 +88,8 @@ data class FilesUiState(
     val backupFolderPermissionRevoked: Boolean = false,
     val isBackingUp: Boolean = false,
     val isRestoring: Boolean = false,
+    val isRunningWorkflowAction: Boolean = false,
+    val isN8nInstalled: Boolean = true,
     val pendingRestore: BackupPreview? = null,
     val deleteBackupTarget: BackupEntry? = null,
 ) {
@@ -95,6 +98,12 @@ data class FilesUiState(
 
     val isBackupsView: Boolean
         get() = currentPath == EverydayPresentation.BACKUPS_VIRTUAL_PATH
+
+    val isWorkflowsView: Boolean
+        get() = FilesRepository.isWorkflowsDirectory(currentPath)
+
+    val canRunWorkflowActions: Boolean
+        get() = isRootfsReady && isN8nInstalled && !isRunningWorkflowAction && !isBackingUp && !isRestoring
 
     val filteredEntries: List<RootfsEntry>
         get() = EverydayPresentation.filterEntriesByName(entries, searchQuery)
@@ -213,18 +222,27 @@ class FilesViewModel(
                 return@launch
             }
             val ready = filesRepository.isRootfsReady()
+            val n8nInstalled = filesRepository.isN8nInstalled()
             if (!ready) {
                 _uiState.update {
                     it.copy(
                         isLoading = false,
                         isRootfsReady = false,
+                        isN8nInstalled = false,
                         entries = emptyList(),
                         errorMessage = null,
                     )
                 }
                 return@launch
             }
-            _uiState.update { it.copy(isLoading = true, isRootfsReady = true, errorMessage = null) }
+            _uiState.update {
+                it.copy(
+                    isLoading = true,
+                    isRootfsReady = true,
+                    isN8nInstalled = n8nInstalled,
+                    errorMessage = null,
+                )
+            }
             val result = filesRepository.listDirectory(alpinePath, _uiState.value.showHidden)
             if (result.isFailure && fallbackToMyFolder && alpinePath != EverydayPresentation.MY_FOLDER_PATH) {
                 val fallback = filesRepository.listDirectory(
@@ -864,6 +882,88 @@ class FilesViewModel(
                 )
             }
             if (result.isSuccess) refresh()
+        }
+    }
+
+    fun onExportAllWorkflows() {
+        val state = _uiState.value
+        if (state.isRunningWorkflowAction || state.isBackingUp || state.isRestoring) return
+        if (!filesRepository.isRootfsReady()) {
+            _uiState.update { it.copy(errorMessage = "Set up your server on Home before exporting workflows.") }
+            return
+        }
+        if (!filesRepository.isN8nInstalled()) {
+            _uiState.update {
+                it.copy(
+                    isN8nInstalled = false,
+                    errorMessage = "Install n8n before exporting workflows.",
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRunningWorkflowAction = true, isN8nInstalled = true, errorMessage = null) }
+            val result = filesRepository.exportAllWorkflows()
+            _uiState.update { current ->
+                result.fold(
+                    onSuccess = { savedName ->
+                        current.copy(
+                            isRunningWorkflowAction = false,
+                            userMessage = "Exported all workflows to $savedName",
+                        )
+                    },
+                    onFailure = { err ->
+                        current.copy(
+                            isRunningWorkflowAction = false,
+                            errorMessage = err.message ?: "Workflow export failed",
+                        )
+                    },
+                )
+            }
+            if (result.isSuccess) refresh()
+        }
+    }
+
+    fun onImportWorkflowFile(entry: RootfsEntry) {
+        val state = _uiState.value
+        if (state.isRunningWorkflowAction || state.isBackingUp || state.isRestoring) return
+        if (!filesRepository.isRootfsReady()) {
+            _uiState.update { it.copy(errorMessage = "Set up your server on Home before importing workflows.") }
+            return
+        }
+        if (!filesRepository.isN8nInstalled()) {
+            _uiState.update {
+                it.copy(
+                    isN8nInstalled = false,
+                    errorMessage = "Install n8n before importing workflows.",
+                )
+            }
+            return
+        }
+        val safeName = N8nModule.sanitizeWorkflowExportFileName(entry.name)
+        if (safeName == null) {
+            _uiState.update { it.copy(errorMessage = "Invalid workflow JSON filename: ${entry.name}") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRunningWorkflowAction = true, isN8nInstalled = true, errorMessage = null) }
+            val result = filesRepository.importWorkflowFromFile(safeName)
+            _uiState.update { current ->
+                result.fold(
+                    onSuccess = { importedName ->
+                        current.copy(
+                            isRunningWorkflowAction = false,
+                            userMessage = "Imported workflows from $importedName",
+                        )
+                    },
+                    onFailure = { err ->
+                        current.copy(
+                            isRunningWorkflowAction = false,
+                            errorMessage = err.message ?: "Workflow import failed",
+                        )
+                    },
+                )
+            }
         }
     }
 

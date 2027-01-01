@@ -453,6 +453,14 @@ class N8nModule : Module {
             return "exec n8n import:workflow --input=$N8N_FILES_DIR/$safeName"
         }
 
+        internal fun buildWorkflowCliEnv(): Map<String, String> = mapOf(
+            "N8N_USER_FOLDER" to N8N_USER_FOLDER,
+            "N8N_RESTRICT_FILE_ACCESS_TO" to N8N_FILES_DIR,
+            "N8N_DIAGNOSTICS_ENABLED" to "false",
+            "N8N_METRICS" to "false",
+            "NODE_OPTIONS" to buildNodeOptions(512),
+        )
+
         internal fun buildNodeOptions(maxOldSpaceMb: Int): String =
             "--max-old-space-size=${maxOldSpaceMb.coerceAtLeast(256)} --dns-result-order=ipv4first --no-network-family-autoselection"
 

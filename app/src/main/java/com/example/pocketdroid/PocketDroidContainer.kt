@@ -42,7 +42,11 @@ class PocketDroidContainer(context: Context) {
         modulesRepository = modulesRepository,
     )
     val logsRepository = LogsRepository()
-    val filesRepository = FilesRepository(appContext, runtimePaths)
+    val filesRepository = FilesRepository(
+        context = appContext,
+        paths = runtimePaths,
+        prootExecutor = prootExecutor,
+    )
     val cliRepository = CliRepository(prootExecutor)
     val systemMonitor = SystemMonitor(appContext)
     val localNetworkAddressMonitor = com.example.pocketdroid.data.LocalNetworkAddressMonitor(appContext)

@@ -7,16 +7,21 @@ import android.provider.OpenableColumns
 import androidx.core.net.toUri
 import com.example.pocketdroid.ModuleRegistry
 import com.example.pocketdroid.N8nModule
+import com.example.pocketdroid.runtime.ProotExecutor
 import com.example.pocketdroid.runtime.RootfsEntry
 import com.example.pocketdroid.runtime.RootfsFileManager
 import com.example.pocketdroid.runtime.RuntimePaths
 import com.example.pocketdroid.runtime.SqliteInspector
 import com.example.pocketdroid.runtime.SqliteSnapshot
 import com.example.pocketdroid.runtime.SqliteTableData
+import com.example.pocketdroid.runtime.XdgLayout
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class FilesRepository(
     context: Context,
@@ -25,11 +30,60 @@ class FilesRepository(
         rootfsDir = paths.rootfsDir,
         isN8nRunning = { ModuleRegistry.findById(N8nModule.MODULE_ID)?.isRunning() == true },
     ),
+    private val prootExecutor: ProotExecutor? = null,
+    private val isRootfsReadyCheck: () -> Boolean = { paths.isRootfsInstalled() },
+    private val isN8nInstalledCheck: () -> Boolean = {
+        ModuleRegistry.findById(N8nModule.MODULE_ID)?.isInstalled() == true
+    },
+    private val workflowCliRunner: (suspend (tag: String, command: String, extraEnv: Map<String, String>) -> Int)? = null,
 ) {
     private val appContext = context.applicationContext
     private val contentResolver = appContext.contentResolver
 
-    fun isRootfsReady(): Boolean = paths.isRootfsInstalled()
+    fun isRootfsReady(): Boolean = isRootfsReadyCheck()
+
+    fun isN8nInstalled(): Boolean = isN8nInstalledCheck()
+
+    suspend fun exportAllWorkflows(
+        fileName: String = buildExportAllWorkflowsFileName(),
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runExportAllWorkflows(
+            fileName = fileName,
+            isRootfsReady = isRootfsReady(),
+            isN8nInstalled = isN8nInstalled(),
+            runner = ::executeWorkflowCli,
+        )
+    }
+
+    suspend fun importWorkflowFromFile(
+        fileName: String,
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runImportWorkflowFromFile(
+            fileName = fileName,
+            isRootfsReady = isRootfsReady(),
+            isN8nInstalled = isN8nInstalled(),
+            runner = ::executeWorkflowCli,
+        )
+    }
+
+    private suspend fun executeWorkflowCli(
+        command: String,
+        extraEnv: Map<String, String>,
+    ): Int {
+        val customRunner = workflowCliRunner
+        if (customRunner != null) {
+            return customRunner(WORKFLOW_CLI_TAG, command, extraEnv)
+        }
+        val executor = prootExecutor
+            ?: throw IllegalStateException("PRoot executor is unavailable for workflow CLI.")
+        return executor.execBlocking(
+            tag = WORKFLOW_CLI_TAG,
+            shellCommand = command,
+            extraEnv = extraEnv,
+            heartbeatIntervalMs = 10_000L,
+            heartbeatMessage = { sec -> "Workflow command still running (${sec}s elapsed)…" },
+        )
+    }
 
     fun parentPath(alpinePath: String): String = fileManager.parentAlpinePath(alpinePath)
 
@@ -217,5 +271,87 @@ class FilesRepository(
         } catch (_: Exception) {
             null
         } ?: uri.lastPathSegment?.substringAfterLast('/')
+    }
+
+    companion object {
+        private const val WORKFLOW_CLI_TAG = "WorkflowSync"
+        private const val LEGACY_WORKFLOW_FILES_PATH = "/root/.n8n-files"
+
+        fun isWorkflowsDirectory(alpinePath: String): Boolean {
+            val normalized = alpinePath.trim().trimEnd('/').ifEmpty { "/" }
+            return normalized == XdgLayout.WORKFLOWS_GUEST_DIR ||
+                normalized == LEGACY_WORKFLOW_FILES_PATH
+        }
+
+        fun isWorkflowJsonEntry(currentPath: String, entry: RootfsEntry): Boolean {
+            if (entry.isDirectory || entry.isSymlink) return false
+            if (!isWorkflowsDirectory(currentPath)) return false
+            return N8nModule.sanitizeWorkflowExportFileName(entry.name) != null
+        }
+
+        fun buildExportAllWorkflowsFileName(now: Date = Date()): String {
+            val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(now)
+            return "workflows-$stamp.json"
+        }
+
+        internal suspend fun runExportAllWorkflows(
+            fileName: String,
+            isRootfsReady: Boolean,
+            isN8nInstalled: Boolean,
+            runner: suspend (command: String, extraEnv: Map<String, String>) -> Int,
+        ): Result<String> {
+            if (!isRootfsReady) {
+                return Result.failure(
+                    IllegalStateException("Set up your server on Home before exporting workflows.")
+                )
+            }
+            if (!isN8nInstalled) {
+                return Result.failure(
+                    IllegalStateException("Install n8n before exporting workflows.")
+                )
+            }
+            val safeName = N8nModule.sanitizeWorkflowExportFileName(fileName)
+                ?: return Result.failure(
+                    IllegalArgumentException("Invalid workflow export filename: $fileName")
+                )
+            return runCatching {
+                val cmd = N8nModule.buildExportWorkflowsCommand(safeName)
+                val exitCode = runner(cmd, N8nModule.buildWorkflowCliEnv())
+                if (exitCode != 0) {
+                    throw IOException("Workflow export failed (exit $exitCode). Check Logs for details.")
+                }
+                safeName
+            }
+        }
+
+        internal suspend fun runImportWorkflowFromFile(
+            fileName: String,
+            isRootfsReady: Boolean,
+            isN8nInstalled: Boolean,
+            runner: suspend (command: String, extraEnv: Map<String, String>) -> Int,
+        ): Result<String> {
+            if (!isRootfsReady) {
+                return Result.failure(
+                    IllegalStateException("Set up your server on Home before importing workflows.")
+                )
+            }
+            if (!isN8nInstalled) {
+                return Result.failure(
+                    IllegalStateException("Install n8n before importing workflows.")
+                )
+            }
+            val safeName = N8nModule.sanitizeWorkflowExportFileName(fileName)
+                ?: return Result.failure(
+                    IllegalArgumentException("Invalid workflow JSON filename: $fileName")
+                )
+            return runCatching {
+                val cmd = N8nModule.buildImportWorkflowsCommand(safeName)
+                val exitCode = runner(cmd, N8nModule.buildWorkflowCliEnv())
+                if (exitCode != 0) {
+                    throw IOException("Workflow import failed (exit $exitCode). Check Logs for details.")
+                }
+                safeName
+            }
+        }
     }
 }
