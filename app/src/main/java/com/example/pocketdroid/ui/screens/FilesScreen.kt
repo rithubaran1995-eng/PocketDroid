@@ -63,6 +63,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -71,9 +72,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.pocketdroid.data.BackupEntry
@@ -870,41 +873,43 @@ fun FilesContent(
                         } else {
                             val hScroll = rememberScrollState()
                             val vScroll = rememberScrollState()
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(max = 320.dp)
-                                    .verticalScroll(vScroll)
-                                    .horizontalScroll(hScroll),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    tablePreview.headers.forEach { header ->
-                                        Text(
-                                            text = header.ifEmpty { "—" },
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.width(120.dp),
-                                        )
-                                    }
-                                }
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                                tablePreview.rows.forEach { row ->
+                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = 320.dp)
+                                        .verticalScroll(vScroll)
+                                        .horizontalScroll(hScroll),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
                                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                        tablePreview.headers.indices.forEach { idx ->
+                                        tablePreview.headers.forEach { header ->
                                             Text(
-                                                text = row.getOrNull(idx).orEmpty(),
-                                                style = MonospaceBodyStyle,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 2,
+                                                text = header.ifEmpty { "—" },
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.width(120.dp),
                                             )
                                         }
                                     }
                                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                    tablePreview.rows.forEach { row ->
+                                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                            tablePreview.headers.indices.forEach { idx ->
+                                                Text(
+                                                    text = row.getOrNull(idx).orEmpty(),
+                                                    style = MonospaceBodyStyle,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.width(120.dp),
+                                                )
+                                            }
+                                        }
+                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                    }
                                 }
                             }
                             if (tablePreview.truncated) {
