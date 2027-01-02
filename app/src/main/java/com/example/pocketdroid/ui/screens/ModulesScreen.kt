@@ -19,6 +19,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Link
@@ -135,6 +136,7 @@ fun ModulesRoute(
         developerMode = developerMode,
         onToggleEnabled = viewModel::onToggleEnabled,
         onInstallModule = viewModel::onInstallModule,
+        onCancelQueuedInstall = viewModel::onCancelQueuedInstall,
         onStartModule = viewModel::onStartModule,
         onRestartModule = viewModel::onRestartModule,
         onStopModule = viewModel::onStopModule,
@@ -177,6 +179,7 @@ fun ModulesContent(
     onDismissError: () -> Unit,
     modifier: Modifier = Modifier,
     developerMode: Boolean = false,
+    onCancelQueuedInstall: (String) -> Unit = {},
     onRestartModule: (String) -> Unit = {},
     onOpenN8n: () -> Unit = {},
     onOpenUrl: (String) -> Unit = {},
@@ -256,6 +259,7 @@ fun ModulesContent(
                             developerMode = developerMode,
                             onToggleEnabled = { enabled -> onToggleEnabled(module.id, enabled) },
                             onInstall = { onInstallModule(module.id) },
+                            onCancelQueued = { onCancelQueuedInstall(module.id) },
                             onStart = { onStartModule(module.id) },
                             onRestart = { onRestartModule(module.id) },
                             onStop = { onStopModule(module.id) },
@@ -523,6 +527,7 @@ private fun ModuleCard(
     developerMode: Boolean,
     onToggleEnabled: (Boolean) -> Unit,
     onInstall: () -> Unit,
+    onCancelQueued: () -> Unit,
     onStart: () -> Unit,
     onRestart: () -> Unit,
     onStop: () -> Unit,
@@ -722,7 +727,14 @@ private fun ModuleCard(
             }
         }
 
-        when (module.status) {
+        if (module.isQueued) {
+            OutlinedActionButton(
+                text = "Cancel",
+                onClick = onCancelQueued,
+                icon = Icons.Outlined.Close,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        } else when (module.status) {
             ModuleStatus.NOT_INSTALLED -> {
                 TonalActionButton(
                     text = "Install",
@@ -930,6 +942,80 @@ private fun ModulesInstallingPreview() {
             developerMode = false,
             onToggleEnabled = { _, _ -> },
             onInstallModule = {},
+            onStartModule = {},
+            onRestartModule = {},
+            onStopModule = {},
+            onOpenN8n = {},
+            onDismissError = {},
+        )
+    }
+}
+
+@Preview(showBackground = true, widthDp = 360)
+@Composable
+private fun ModulesInstallQueuePreview() {
+    PocketDroidTheme(dynamicColor = false) {
+        ModulesContent(
+            uiState = ModulesUiState(
+                isLoading = false,
+                activeInstallModuleId = SearxngModule.MODULE_ID,
+                queuedModuleIds = listOf(
+                    SshTunnelModule.MODULE_ID,
+                    CloudflareTunnelModule.MODULE_ID,
+                ),
+                modules = listOf(
+                    ModuleInfo(
+                        id = SearxngModule.MODULE_ID,
+                        displayName = "SearXNG Search",
+                        port = SearxngModule.DEFAULT_PORT,
+                        enabled = false,
+                        status = ModuleStatus.INSTALLING,
+                        isInstalled = false,
+                        typicalMemoryLabel = "~120–200 MB RAM",
+                        typicalCpuLabel = "Low CPU",
+                        category = ModuleCategory.N8N_TOOL,
+                        attachedToModuleId = N8nModule.MODULE_ID,
+                    ),
+                    ModuleInfo(
+                        id = SshTunnelModule.MODULE_ID,
+                        displayName = "SSH Tunnel",
+                        port = 5678,
+                        enabled = false,
+                        status = ModuleStatus.NOT_INSTALLED,
+                        isInstalled = false,
+                        typicalMemoryLabel = "~45 MB RAM",
+                        typicalCpuLabel = "Low CPU",
+                        category = ModuleCategory.NETWORKING,
+                        isQueued = true,
+                        queuePosition = 1,
+                    ),
+                    ModuleInfo(
+                        id = CloudflareTunnelModule.MODULE_ID,
+                        displayName = "Cloudflare Tunnel",
+                        port = 5678,
+                        enabled = false,
+                        status = ModuleStatus.FAILED,
+                        isInstalled = false,
+                        typicalMemoryLabel = "~45–75 MB RAM",
+                        typicalCpuLabel = "Low CPU",
+                        category = ModuleCategory.NETWORKING,
+                        isQueued = true,
+                        queuePosition = 2,
+                    ),
+                ),
+                installProgress = mapOf(
+                    SearxngModule.MODULE_ID to ModuleInstallProgress(
+                        moduleId = SearxngModule.MODULE_ID,
+                        phaseLabel = "Installing SearXNG…",
+                        bytesPerSecond = 2.4 * 1024 * 1024,
+                        elapsedSeconds = 27L,
+                    ),
+                ),
+            ),
+            developerMode = false,
+            onToggleEnabled = { _, _ -> },
+            onInstallModule = {},
+            onCancelQueuedInstall = {},
             onStartModule = {},
             onRestartModule = {},
             onStopModule = {},

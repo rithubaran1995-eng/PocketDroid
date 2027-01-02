@@ -26,6 +26,8 @@ data class ModulesUiState(
     val isLoading: Boolean = true,
     val modules: List<ModuleInfo> = emptyList(),
     val installProgress: Map<String, ModuleInstallProgress> = emptyMap(),
+    val activeInstallModuleId: String? = null,
+    val queuedModuleIds: List<String> = emptyList(),
     val errorMessage: String? = null,
     val userMessage: String? = null,
     val openUrlEvent: String? = null,
@@ -63,12 +65,47 @@ class ModulesViewModel(
     init {
         viewModelScope.launch {
             modulesRepository.modules.collect { list ->
-                _uiState.update { it.copy(isLoading = false, modules = list) }
+                _uiState.update { state ->
+                    state.copy(
+                        isLoading = false,
+                        modules = applyQueueState(list, state.activeInstallModuleId, state.queuedModuleIds),
+                    )
+                }
             }
         }
         viewModelScope.launch {
             modulesRepository.installProgress.collect { progressMap ->
                 _uiState.update { it.copy(installProgress = progressMap) }
+            }
+        }
+        viewModelScope.launch {
+            modulesRepository.activeInstallModuleId.collect { activeId ->
+                _uiState.update { state ->
+                    state.copy(
+                        activeInstallModuleId = activeId,
+                        modules = applyQueueState(state.modules, activeId, state.queuedModuleIds),
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            modulesRepository.queuedModuleIds.collect { queuedIds ->
+                _uiState.update { state ->
+                    state.copy(
+                        queuedModuleIds = queuedIds,
+                        modules = applyQueueState(state.modules, state.activeInstallModuleId, queuedIds),
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            modulesRepository.installResults.collect { (moduleId, result) ->
+                val appName = _uiState.value.modules.firstOrNull { it.id == moduleId }?.displayName ?: moduleId
+                result.onSuccess {
+                    _uiState.update { it.copy(userMessage = "$appName installation completed") }
+                }.onFailure { err ->
+                    _uiState.update { it.copy(errorMessage = err.message ?: "$appName installation failed") }
+                }
             }
         }
         settingsRepository?.let { repo ->
@@ -115,11 +152,22 @@ class ModulesViewModel(
     fun onInstallModule(moduleId: String) {
         viewModelScope.launch {
             _uiState.update { it.copy(errorMessage = null) }
-            val result = modulesRepository.installModule(moduleId)
-            result.onSuccess {
-                _uiState.update { it.copy(userMessage = "$moduleId installation completed") }
-            }.onFailure { err ->
-                _uiState.update { it.copy(errorMessage = err.message ?: "Module installation failed") }
+            val hadActiveOrQueued = _uiState.value.activeInstallModuleId != null ||
+                _uiState.value.queuedModuleIds.isNotEmpty()
+            val added = modulesRepository.enqueueInstall(moduleId)
+            if (added && hadActiveOrQueued) {
+                val appName = _uiState.value.modules.firstOrNull { it.id == moduleId }?.displayName ?: moduleId
+                _uiState.update { it.copy(userMessage = "Queued $appName for installation") }
+            }
+        }
+    }
+
+    fun onCancelQueuedInstall(moduleId: String) {
+        viewModelScope.launch {
+            val removed = modulesRepository.cancelQueuedInstall(moduleId)
+            if (removed) {
+                val appName = _uiState.value.modules.firstOrNull { it.id == moduleId }?.displayName ?: moduleId
+                _uiState.update { it.copy(userMessage = "Removed $appName from install queue") }
             }
         }
     }
@@ -490,6 +538,27 @@ class ModulesViewModel(
             return normalizedCandidate.isNotEmpty() &&
                 normalizedSaved.isNotEmpty() &&
                 normalizedCandidate.equals(normalizedSaved, ignoreCase = false)
+        }
+
+        internal fun applyQueueState(
+            modules: List<ModuleInfo>,
+            activeId: String?,
+            queuedIds: List<String>,
+        ): List<ModuleInfo> {
+            return modules.map { module ->
+                val queueIndex = queuedIds.indexOf(module.id)
+                val isQueued = queueIndex >= 0 && module.id != activeId
+                val updatedStatus = if (module.id == activeId && module.status != ModuleStatus.RUNNING) {
+                    ModuleStatus.INSTALLING
+                } else {
+                    module.status
+                }
+                module.copy(
+                    status = updatedStatus,
+                    isQueued = isQueued,
+                    queuePosition = if (isQueued) queueIndex + 1 else null,
+                )
+            }
         }
     }
 }

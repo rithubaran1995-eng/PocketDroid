@@ -110,17 +110,19 @@ object EverydayPresentation {
     ): FriendlyModulePresentation {
         val title = friendlyAppTitle(module.id, module.displayName)
         val description = friendlyAppDescription(module.id)
+        val queueDetail = "Waiting in install queue…"
         val detail = if (developerMode) {
             buildList {
                 add("Port ${module.port}")
-                if (!module.waitingReason.isNullOrBlank()) {
-                    add(module.waitingReason)
-                } else if (!module.statusDetail.isNullOrBlank()) {
-                    add(module.statusDetail)
+                when {
+                    module.isQueued -> add(queueDetail)
+                    !module.waitingReason.isNullOrBlank() -> add(module.waitingReason)
+                    !module.statusDetail.isNullOrBlank() -> add(module.statusDetail)
                 }
             }.joinToString(" • ")
         } else {
             when {
+                module.isQueued -> queueDetail
                 !module.waitingReason.isNullOrBlank() -> module.waitingReason
                 module.authUrl != null && module.status == ModuleStatus.STARTING -> "Sign in required to connect"
                 module.status == ModuleStatus.RUNNING && module.id == TailscaleModule.MODULE_ID ->
@@ -135,14 +137,15 @@ object EverydayPresentation {
             }
         }
         val statusLabel = when {
+            module.isQueued -> if (module.queuePosition != null) "Queued #${module.queuePosition}" else "Queued"
             !module.waitingReason.isNullOrBlank() && module.status == ModuleStatus.STOPPED -> "Waiting…"
             module.authUrl != null && module.status == ModuleStatus.STARTING -> "Sign in required"
             else -> friendlyStatusLabel(module.status)
         }
-        val badgeTone = if (!module.waitingReason.isNullOrBlank() && module.status == ModuleStatus.STOPPED) {
-            BadgeTone.TERTIARY
-        } else {
-            statusBadgeTone(module.status)
+        val badgeTone = when {
+            module.isQueued -> BadgeTone.TERTIARY
+            !module.waitingReason.isNullOrBlank() && module.status == ModuleStatus.STOPPED -> BadgeTone.TERTIARY
+            else -> statusBadgeTone(module.status)
         }
         return FriendlyModulePresentation(
             title = title,

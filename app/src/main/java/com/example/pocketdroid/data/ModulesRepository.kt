@@ -15,10 +15,13 @@ import com.example.pocketdroid.TailscaleModule
 import com.example.pocketdroid.network.RouteCheckKind
 import com.example.pocketdroid.network.RouteCheckResult
 import com.example.pocketdroid.network.RouteVerifier
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -43,6 +46,8 @@ data class ModuleInfo(
     val typicalCpuLabel: String = "",
     val category: ModuleCategory = ModuleCategory.APP,
     val attachedToModuleId: String? = null,
+    val isQueued: Boolean = false,
+    val queuePosition: Int? = null,
 )
 
 data class ModuleInstallProgress(
@@ -81,6 +86,21 @@ class ModulesRepository(
     val installProgress: StateFlow<Map<String, ModuleInstallProgress>> = _installProgress.asStateFlow()
 
     private val installedCache = ConcurrentHashMap<String, Boolean>()
+    private val queueScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val installQueue = InstallQueueEngine(
+        scope = queueScope,
+        isInstalled = { moduleId ->
+            installedCache[moduleId] == true ||
+                ModuleRegistry.findById(moduleId)?.isInstalled() == true
+        },
+        isKnownModule = { moduleId -> ModuleRegistry.findById(moduleId) != null },
+        executeInstall = ::runSingleModuleInstall,
+        onQueueChanged = { refreshModules() },
+    )
+
+    val activeInstallModuleId: StateFlow<String?> = installQueue.activeInstallModuleId
+    val queuedModuleIds: StateFlow<List<String>> = installQueue.queuedModuleIds
+    val installResults: SharedFlow<Pair<String, Result<Unit>>> = installQueue.results
 
     fun invalidateInstalledCache(moduleId: String? = null) {
         if (moduleId == null) {
@@ -90,20 +110,44 @@ class ModulesRepository(
         }
     }
 
+    suspend fun enqueueInstall(moduleId: String): Boolean = withContext(Dispatchers.IO) {
+        val module = ModuleRegistry.findById(moduleId) ?: return@withContext false
+        if (!module.isInstalled() &&
+            (module.status() == ModuleStatus.FAILED || module.status() == ModuleStatus.ERROR)
+        ) {
+            module.clearFailed()
+        }
+        installQueue.enqueue(moduleId)
+    }
+
+    suspend fun cancelQueuedInstall(moduleId: String): Boolean = withContext(Dispatchers.IO) {
+        installQueue.cancelQueued(moduleId)
+    }
+
     suspend fun refreshModules(): List<ModuleInfo> = withContext(Dispatchers.IO) {
         val waitingMap = SupervisorService.waitingReasons.value
+        val queuedIds = installQueue.queuedModuleIds.value
+        val activeId = installQueue.activeInstallModuleId.value
         val snapshot = ModuleRegistry.modules.map { module ->
             val waiting = waitingMap[module.id]
             val installed = installedCache[module.id] ?: module.isInstalled().also { value ->
                 // Cache only positive results so fresh Guided Setup never sticks on a stale false.
                 if (value) installedCache[module.id] = true
             }
+            val queueIndex = queuedIds.indexOf(module.id)
+            val isQueued = queueIndex >= 0 && module.id != activeId
+            val rawStatus = module.status()
+            val effectiveStatus = if (module.id == activeId && rawStatus != ModuleStatus.RUNNING) {
+                ModuleStatus.INSTALLING
+            } else {
+                rawStatus
+            }
             ModuleInfo(
                 id = module.id,
                 displayName = module.displayName,
                 port = module.port,
                 enabled = ModuleRegistry.isEnabled(module.id),
-                status = module.status(),
+                status = effectiveStatus,
                 isInstalled = installed,
                 canOpen = module.canOpenInBrowser(),
                 publicUrl = module.publicUrl,
@@ -114,6 +158,8 @@ class ModulesRepository(
                 typicalCpuLabel = module.typicalCpuLabel,
                 category = module.category,
                 attachedToModuleId = module.attachedToModuleId,
+                isQueued = isQueued,
+                queuePosition = if (isQueued) queueIndex + 1 else null,
             )
         }
         val sorted = sortModules(snapshot)
@@ -210,9 +256,21 @@ class ModulesRepository(
         return RouteVerifier.verify(url)
     }
 
-    suspend fun installModule(moduleId: String): Result<Unit> = withContext(Dispatchers.IO) {
+    /**
+     * Enqueues [moduleId] into the shared FIFO install queue and suspends until it finishes.
+     * Used by Guided Setup so it can never collide with Apps tab installs on Alpine's apk lock.
+     */
+    suspend fun installModule(moduleId: String): Result<Unit> =
+        installQueue.installAndAwait(moduleId)
+
+    private suspend fun runSingleModuleInstall(moduleId: String): Result<Unit> = withContext(Dispatchers.IO) {
         val module = ModuleRegistry.findById(moduleId)
             ?: return@withContext Result.failure(IllegalArgumentException("Unknown module: $moduleId"))
+        if (!module.isInstalled() &&
+            (module.status() == ModuleStatus.FAILED || module.status() == ModuleStatus.ERROR)
+        ) {
+            module.clearFailed()
+        }
         val startedAtMs = System.nanoTime() / 1_000_000L
         var monitorJob: Job? = null
         _installProgress.update { current ->
@@ -301,7 +359,9 @@ class ModulesRepository(
             return list.sortedBy { module ->
                 when {
                     module.status == ModuleStatus.RUNNING -> 0
-                    module.status == ModuleStatus.STARTING || module.status == ModuleStatus.INSTALLING -> 1
+                    module.status == ModuleStatus.STARTING ||
+                        module.status == ModuleStatus.INSTALLING ||
+                        module.isQueued -> 1
                     module.isInstalled -> 2
                     else -> 3
                 }
